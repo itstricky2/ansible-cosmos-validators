@@ -26,11 +26,27 @@
     insertafter: "chainNodes:"
   loop: '{{ nodes }}'
 
-- name: restart horcrux service
-  become: true
-  systemd:
-    name: 'horcrux'
-    state: restarted
-    daemon_reload: yes
-    enabled: yes
-  when: restart_horcrux == true
+- name: Restart horcrux
+  when: restart_horcrux | default(true) | bool
+  block:
+    - name: restart horcrux service
+      become: true
+      systemd:
+        name: 'horcrux'
+        state: restarted
+        daemon_reload: yes
+        enabled: yes
+
+    - name: Wait for the cosigner port
+      wait_for:
+        host: '{{ ansible_host }}'
+        port: '{{ horcrux_cosigner_port }}'
+        timeout: 60
+
+    - name: Let the signer rejoin the cluster
+      pause:
+        seconds: '{{ horcrux_settle_seconds | default(15) }}'
+
+    - name: Check that horcrux stayed up
+      command: systemctl is-active horcrux
+      changed_when: false
