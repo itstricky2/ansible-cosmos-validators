@@ -1,17 +1,19 @@
 - name: Install unzip
+  become: true
   apt:
     name: unzip
-    state: latest
+    state: present
 
 - name: download genesis zip file
   get_url:
     url: '{{ genesis }}'
-    dest: '/tmp/genesis.zip'
-    mode: '0700'
+    dest: '/tmp/{{ service_prefix }}-genesis.zip'
+    mode: '0600'
+    force: true
 
 - name: unarchive genesis
   unarchive:
-    src: '/tmp/genesis.zip'
+    src: '/tmp/{{ service_prefix }}-genesis.zip'
     remote_src: yes
     dest: '{{ user_dir }}/{{ folder }}/config'
     mode: '0644'

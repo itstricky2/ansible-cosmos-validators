@@ -78,6 +78,16 @@
     enabled: yes
   changed_when: false
 
+- name: Allow Cloudflare to reach nginx
+  become: true
+  ufw:
+    rule: allow
+    port: '80'
+    proto: tcp
+    src: '{{ item }}'
+    comment: 'Cloudflare to nginx'
+  loop: '{{ cloudflare_ipv4 }}'
+
 - name: open gPRC port
   become: true
   ufw:

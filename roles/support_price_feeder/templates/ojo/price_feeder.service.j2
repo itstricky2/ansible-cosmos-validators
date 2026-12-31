@@ -5,7 +5,7 @@ After=network-online.target
 [Service]
 User={{ ansible_user }}
 Type=simple
-Environment="PRICE_FEEDER_PASS={{ price_feeder_password }}"
+EnvironmentFile=/etc/{{ chain }}_pf.env
 ExecStart={{ user_dir }}/go/bin/{{ chain }}_price_feeder {{ user_dir }}/.price_feeder/{{ chain }}.toml
 Restart=always
 StartLimitInterval=0

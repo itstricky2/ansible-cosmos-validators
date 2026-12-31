@@ -130,6 +130,13 @@ Look at `vars/mainnet|testnet/<chain>.yaml` for chain specific variables.
 ansible-playbook main.yml -e "target=<mainnet|testnet>" -e "chain=<chain>"
 ```
 
+`main.yml` is for new nodes. It stops if the node home already holds a validator key, signing state or chain data. To
+wipe a node and start again, pass `-e reset_node=true`. The old key files are copied to `~/node_backups` first.
+
+### Back up validator keys
+No playbook backs up `priv_validator_key.json` for you. Keep an encrypted copy offline. When you restore a key, make sure
+nothing else is signing with it, and restore the latest `priv_validator_state.json` with it.
+
 ## Install/Configure Horcrux
 This playbook will install Horcrux, a multi-party-computation (MPC) signing service for CometBFT, on the servers defined in inventory.yml under `horcrux_cluster`. 
 
@@ -149,8 +156,12 @@ There are additional variables under `group_vars/all.yml` for global configurati
 ### Run install/configure playbook
 ```bash
 # Install/Configure Horcrux
-ansible-playbook horcrux.yml
+ansible-playbook horcrux.yml -e "target=horcrux_cluster"
 ```
+
+It updates one cosigner at a time and stops at the first failure, so the others keep signing. An existing
+`config.yaml` is kept. Pass `-e horcrux_reset_config=true` to create it again, then run `support_horcrux_config.yml` to
+add the chain nodes back. A cosigner without keys is installed but not started.
 
 ## Configure Prometheus for Chain
 This playbook will configure a new prometheus target with info from the chain.yml on the servers defined in inventory.yml under `telemetry`. 

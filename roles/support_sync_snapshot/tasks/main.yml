@@ -25,6 +25,9 @@
 
 - name: Move priv_validator_state.json to a safe location
   command: 'mv {{ user_dir }}/{{ folder }}/data/priv_validator_state.json {{ user_dir }}/{{ folder }}'
+  args:
+    # Left behind when an earlier run failed half-way. It is the real state, and data/ now holds an empty one.
+    creates: '{{ user_dir }}/{{ folder }}/priv_validator_state.json'
 
 - name: Unsafe reset
   shell: '{{ user_dir }}/go/bin/{{ daemon }} tendermint unsafe-reset-all --home {{ user_dir }}/{{ folder }} --keep-addr-book'

@@ -1,0 +1,44 @@
+---
+# Copies key files out of the node home before it is deleted. Used by main.yml and support_remove_node.yml.
+- name: Look for key files
+  stat:
+    path: '{{ user_dir }}/{{ folder }}/{{ item }}'
+  loop:
+    - config/priv_validator_key.json
+    - config/node_key.json
+    - data/priv_validator_state.json
+  loop_control:
+    label: '{{ item }}'
+  register: key_files
+
+- name: Back up key files
+  when: key_files.results | selectattr('stat.exists') | list | length > 0
+  block:
+    - name: Choose the backup folder
+      set_fact:
+        key_backup_dir: "{{ user_dir }}/node_backups/{{ service_prefix }}-{{ now(utc=true).strftime('%Y%m%dT%H%M%SZ') }}"
+
+    - name: Create the backup folder
+      file:
+        path: '{{ item }}'
+        state: directory
+        mode: '0700'
+      loop:
+        - '{{ user_dir }}/node_backups'
+        - '{{ key_backup_dir }}'
+
+    - name: Copy key files
+      copy:
+        remote_src: true
+        src: '{{ item.stat.path }}'
+        dest: '{{ key_backup_dir }}/'
+        mode: '0600'
+      loop: "{{ key_files.results | selectattr('stat.exists') | list }}"
+      loop_control:
+        label: '{{ item.item }}'
+
+    - name: Say where the keys are
+      debug:
+        msg: >-
+          Key files from {{ user_dir }}/{{ folder }} are in {{ key_backup_dir }}. If you restore the validator key,
+          restore priv_validator_state.json with it, or the validator can double-sign.

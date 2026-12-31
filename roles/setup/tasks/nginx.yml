@@ -11,7 +11,7 @@
     state: absent
   with_items:
     - /etc/nginx/sites-enabled/default
-    - /etc/nginx/sites-available
+    - /etc/nginx/sites-available/default
 
 - name: start nginx service
   systemd:

@@ -3,6 +3,12 @@
   gather_facts: false
   vars_files:
     - "{{ var_file }}"
+  pre_tasks:
+    # Before node_install, so a refused run leaves the running binary alone too.
+    - name: Refuse to overwrite an existing node
+      include_role:
+        name: node_initialize
+        tasks_from: guard.yml
   roles:
     - node_install
     - node_initialize

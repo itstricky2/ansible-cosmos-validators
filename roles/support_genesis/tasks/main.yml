@@ -1,3 +1,9 @@
+- name: Check the network
+  assert:
+    that: chain_network in ['mainnet', 'testnet']
+    fail_msg: 'Set network to mainnet or testnet for {{ inventory_hostname }}. It is "{{ chain_network }}".'
+    quiet: true
+
 - name: Create directory
   file:
     path: '{{ user_dir }}/genesis'

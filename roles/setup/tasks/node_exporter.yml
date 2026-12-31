@@ -11,6 +11,14 @@
     remote_src: yes
     dest: '/tmp'
 
+- name: create node_exporter user
+  user:
+    name: node_exporter
+    comment: 'node_exporter user'
+    shell: /usr/sbin/nologin
+    system: true
+    create_home: false
+
 - name: copy node_exporter binary
   copy:
     src: '/tmp/node_exporter-{{ node_exporter_version }}.linux-amd64/node_exporter'
@@ -18,7 +26,7 @@
     remote_src: true
     owner: root
     group: root
-    mode: 755
+    mode: '0755'
 
 - name: create node_exporter systemd unit
   copy:
@@ -26,7 +34,7 @@
     dest: /etc/systemd/system/node_exporter.service
     owner: root
     group: root
-    mode: '600'
+    mode: '0644'
 
 - name: start node_exporter service
   systemd:

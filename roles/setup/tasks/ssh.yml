@@ -8,40 +8,63 @@
   tags:
     - ssh
 
-- name: Disable root login over SSH
+# sshd uses the first value it finds, and Ubuntu includes sshd_config.d before the rest of sshd_config. Cloud images
+# put "PasswordAuthentication yes" there, so our settings go in a file that sorts before it.
+- name: Make sure sshd reads its drop-in folder first
   lineinfile:
-    dest: '/etc/ssh/sshd_config'
-    regexp: '^PermitRootLogin'
-    line: 'PermitRootLogin no'
-    state: present
-  when: disable_root|default(true)|bool == true
+    path: /etc/ssh/sshd_config
+    regexp: '^\s*Include\s+/etc/ssh/sshd_config\.d/\*\.conf'
+    line: 'Include /etc/ssh/sshd_config.d/*.conf'
+    insertbefore: BOF
   tags:
     - ssh
 
-- name: Disable password login
-  lineinfile:
-    dest: '/etc/ssh/sshd_config'
-    regexp: '^PasswordAuthentication'
-    line: 'PasswordAuthentication no'
-    state: present
+- name: Write SSH hardening settings
+  template:
+    src: sshd_hardening.conf.j2
+    dest: /etc/ssh/sshd_config.d/00-hardening.conf
+    owner: root
+    group: root
+    mode: '0644'
+    validate: '/usr/sbin/sshd -t -f %s'
   tags:
     - ssh
 
-- name: Enable public key authentication
-  lineinfile:
-    dest: '/etc/ssh/sshd_config'
-    regexp: '^PubkeyAuthentication'
-    line: 'PubkeyAuthentication yes'
-    state: present
+- name: Read the settings sshd will use
+  command: /usr/sbin/sshd -T
+  register: sshd_effective
+  changed_when: false
   tags:
     - ssh
 
-- name: Allow ansible_user user only
-  lineinfile:
-    dest: '/etc/ssh/sshd_config'
-    regexp: '^AllowUsers'
-    line: 'AllowUsers {{ ansible_user }}'
-    state: present
+- name: Check that the hardening took effect
+  assert:
+    that:
+      - "'passwordauthentication no' in sshd_effective.stdout_lines"
+      - "'kbdinteractiveauthentication no' in sshd_effective.stdout_lines"
+      - "'pubkeyauthentication yes' in sshd_effective.stdout_lines"
+      - "not (disable_root | default(true) | bool) or 'permitrootlogin no' in sshd_effective.stdout_lines"
+    fail_msg: 'Another file overrides the SSH hardening. sshd was not restarted.'
+    quiet: true
+  tags:
+    - ssh
+
+# Ubuntu 24.04 lets systemd open the port, and it only re-reads "Port" on daemon-reload.
+- name: Check for SSH socket activation
+  command: systemctl is-enabled ssh.socket
+  register: ssh_socket
+  changed_when: false
+  failed_when: false
+  tags:
+    - ssh
+
+- name: Restart the SSH socket
+  systemd:
+    name: ssh.socket
+    state: restarted
+    daemon_reload: true
+  changed_when: false
+  when: ssh_socket.stdout == 'enabled'
   tags:
     - ssh
 
