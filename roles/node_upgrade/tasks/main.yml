@@ -32,28 +32,29 @@
   tags:
     - install_only
 
-- name: set binary install exit condition
-  set_fact:
-    binary_installed: false
-  tags:
-    - install_only
-
 - name: download pre-installed binary
+  import_role:
+    name: node_install
+    tasks_from: fetch_binary.yml
   when: binary is defined
-  block:
-    - name: Install from binary zipped
-      include_tasks: binary_zip.yml
-      when: binary_processing == "zip"
-
-    - name: Install from binary tar gz
-      include_tasks: binary_targz.yml
-      when: binary_processing == "targz"
-
-    - name: Install from binary
-      include_tasks: binary_default.yml
-      when: binary_processing == "default"
   tags:
     - install_only
+
+# Checked before anything is staged or restarted, so a wrong build never reaches cosmovisor.
+- name: Read the new binary's version
+  command: '{{ user_dir }}/go/bin/{{ daemon }} version'
+  register: daemon_version
+  changed_when: false
+
+- name: Stop when the version is wrong
+  assert:
+    that: (node_version | regex_replace('^v', '')) in (daemon_version.stdout ~ daemon_version.stderr)
+    fail_msg: >-
+      Expected {{ daemon }} {{ node_version }}, but the new binary reports
+      "{{ (daemon_version.stdout ~ daemon_version.stderr) | trim }}". Nothing was staged or restarted. If this chain
+      reports its version differently, pass -e skip_version_check=true.
+    quiet: true
+  when: not (skip_version_check | default(false) | bool)
 
 - name: Create new directory
   file:
@@ -72,20 +73,19 @@
     mode: '0755'
   when: upgrade_folder is defined
 
-- name: validate version
-  command: '{{ user_dir }}/{{ folder }}/cosmovisor/upgrades/{{ upgrade_folder }}/bin/{{ daemon }} version'
-  register: daemon_version
-  when: upgrade_folder is defined
+# Without upgrade_folder this is an in-place replacement. Cosmovisor runs whatever "current" points at, which is
+# genesis only until the first upgrade.
+- name: Find the folder cosmovisor runs from
+  stat:
+    path: '{{ user_dir }}/{{ folder }}/cosmovisor/current'
+    follow: true
+  register: cosmovisor_current
+  when: upgrade_folder is not defined
 
-- name: print version
-  debug:
-    msg: "Desired version: {{ node_version }}; Installed version: {{ daemon_version['stdout_lines'][0] }}"
-  when: upgrade_folder is defined
-
-- name: copy binary file to cosmovisor genesis folder
+- name: Replace the binary cosmovisor runs
   copy:
     src: '{{ user_dir }}/go/bin/{{ daemon }}'
-    dest: '{{ user_dir }}/{{ folder }}/cosmovisor/genesis/bin'
+    dest: "{{ user_dir }}/{{ folder }}/cosmovisor/{{ 'current' if cosmovisor_current.stat.exists else 'genesis' }}/bin/{{ daemon }}"
     remote_src: true
     mode: '0755'
   when: upgrade_folder is not defined

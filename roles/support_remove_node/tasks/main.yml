@@ -1,15 +1,43 @@
+---
+- name: Refuse to remove a node from several hosts at once
+  assert:
+    that: ansible_play_hosts_all | length == 1
+    fail_msg: >-
+      {{ target }} matches {{ ansible_play_hosts_all | length }} hosts. Pass a single host as target.
+    quiet: true
+  run_once: true
+
+- name: Confirm removal
+  pause:
+    prompt: >-
+      This deletes {{ user_dir }}/{{ folder }} and the {{ cosmovisor_service_name }} service on
+      {{ inventory_hostname }}. Key files are copied to {{ user_dir }}/node_backups first. Type '{{ chain }}' to go on
+  register: remove_confirm
+  when: not (auto_confirm | default(false) | bool)
+
+- name: Stop when not confirmed
+  assert:
+    that: (auto_confirm | default(false) | bool) or (remove_confirm.user_input | default('') | trim == chain)
+    fail_msg: 'Not confirmed. Nothing was removed.'
+    quiet: true
+
+- name: Look for the service
+  stat:
+    path: '/etc/systemd/system/{{ cosmovisor_service_name }}.service'
+  register: node_unit
+
 - name: Stop node process
   become: true
   systemd:
     name: '{{ cosmovisor_service_name }}'
     state: stopped
     enabled: false
-  ignore_errors: true
+  when: node_unit.stat.exists
 
-- name: Remove project git folder
-  file:
-    path: '{{ user_dir }}/{{ folder }}'
-    state: absent
+- name: Keep the keys
+  include_role:
+    name: node_initialize
+    tasks_from: backup_keys.yml
 
 - name: Remove node data folder
   file:
@@ -22,10 +50,17 @@
     path: '/etc/systemd/system/{{ cosmovisor_service_name }}.service'
     state: absent
 
+- name: Look for other nodes that use the same binary
+  command: grep -lsE 'DAEMON_NAME={{ daemon }}"?$' -r /etc/systemd/system --include=cosmovisor-*.service
+  register: binary_users
+  changed_when: false
+  failed_when: binary_users.rc > 1
+
 - name: remove binary from go bin
   file:
-    path: '{{ user_dir }}/{{ daemon }}'
+    path: '{{ user_dir }}/go/bin/{{ daemon }}'
     state: absent
+  when: binary_users.stdout | length == 0
 
 - name: remove genesis file, snapshot file, state sync file and resync files
   file:

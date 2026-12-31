@@ -1,25 +1,40 @@
 #!/bin/bash
+# Copies the data folder to data-old, resets the node and state syncs it.
+set -euo pipefail
 
-sudo service {{ cosmovisor_service_name }} stop
+SERVICE={{ cosmovisor_service_name }}
+cd {{ user_dir }}/{{ folder }}
+
+sudo systemctl stop "$SERVICE"
+# Until the copy is complete nothing is lost, so any failure just starts the node again.
+trap 'sudo systemctl start "$SERVICE"' EXIT
 sleep 2
-rm {{ user_dir }}/{{ folder }}/data-old -rf
-cp {{ user_dir }}/{{ folder }}/data {{ user_dir }}/{{ folder }}/data-old -r
+
+rm -rf data-old data-copy
+cp -a data data-copy
+mv data-copy data-old
+
+trap 'echo "Resync failed after the reset. The node is stopped. Run the recover script to restore data-old." >&2' EXIT
 
 {% if resync is defined and resync == 'old'  %}
-
-cp {{ user_dir }}/{{ folder }}/config/addrbook.json {{ user_dir }}/{{ folder }}/config/addrbook.backup
-{{ user_dir }}/go/bin/{{ daemon }} unsafe-reset-all
-mv {{ user_dir }}/{{ folder }}/config/addrbook.backup {{ user_dir }}/{{ folder }}/config/addrbook.json
-
+cp config/addrbook.json config/addrbook.backup
+{{ user_dir }}/go/bin/{{ daemon }} unsafe-reset-all --home {{ user_dir }}/{{ folder }}
+mv config/addrbook.backup config/addrbook.json
 {% else %}
-
 {{ user_dir }}/go/bin/{{ daemon }} tendermint unsafe-reset-all --home {{ user_dir }}/{{ folder }} --keep-addr-book
-
 {% endif %}
 
-{% if network == 'terra' or network == 'teritori' or network == 'nibiru' or network == 'mars' or network == 'xpla' %}
-cp {{ user_dir }}/{{ folder }}/data-old/wasm {{ user_dir }}/{{ folder }}/data/wasm -r
-{% endif %}
+# The reset clears the signing state too. Put it back, or a validator could double-sign.
+if [ -f data-old/priv_validator_state.json ]; then
+  cp -a data-old/priv_validator_state.json data/priv_validator_state.json
+fi
 
+{% if chain in ['terra', 'teritori', 'nibiru', 'mars', 'xpla'] %}
+if [ -d data-old/wasm ]; then
+  cp -a data-old/wasm data/wasm
+fi
+
+{% endif %}
 {{ user_dir }}/state_sync/{{ chain }}.sh
-sudo service {{ cosmovisor_service_name }} start
+trap - EXIT
+sudo systemctl start "$SERVICE"

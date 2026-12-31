@@ -1,14 +1,15 @@
 - name: Download genesis gz file
   get_url:
     url: '{{ genesis }}'
-    dest: '/tmp/genesis.json.gz'
-    mode: '0700'
+    dest: '/tmp/{{ service_prefix }}-genesis.json.gz'
+    mode: '0600'
+    force: true
 
 - name: unarchive genesis file
-  shell: 'gunzip /tmp/genesis.json.gz -f'
+  shell: 'gunzip /tmp/{{ service_prefix }}-genesis.json.gz -f'
 
 - name: copy the genesis file
   copy:
     remote_src: true
-    src: /tmp/genesis.json
+    src: /tmp/{{ service_prefix }}-genesis.json
     dest: '{{ user_dir }}/{{ folder }}/config/genesis.json'

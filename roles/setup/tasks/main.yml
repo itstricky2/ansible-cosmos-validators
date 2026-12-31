@@ -7,6 +7,9 @@
 - name: configure server
   import_tasks: configure_server.yml
 
+- name: allow ssh through the firewall
+  import_tasks: firewall_ssh.yml
+
 - name: ssh setup
   import_tasks: ssh.yml
 

@@ -2,7 +2,7 @@
 
 # Transfer the genesis file
 cd {{ user_dir }}/{{ folder }}/config
-{% if type == 'test' %}
+{% if chain_network == 'testnet' %}
 aws s3 --endpoint="{{ snapshot_endpoint }}" --acl="public-read" cp genesis.json "s3://testnet-genesis/{{ chain }}/" --profile={{ snapshot_profile }}
 {% else %}
 aws s3 --endpoint="{{ snapshot_endpoint }}" --acl="public-read" cp genesis.json "s3://genesis/{{ chain }}/" --profile={{ snapshot_profile }}

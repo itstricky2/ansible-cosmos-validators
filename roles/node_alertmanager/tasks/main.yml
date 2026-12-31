@@ -30,7 +30,6 @@
     state: directory
     owner: prometheus
     group: prometheus
-    recurse: true
     mode: '0755'
   changed_when: false
 
@@ -64,6 +63,8 @@
     dest: '/etc/alertmanager/alertmanager.yml'
     owner: prometheus
     group: prometheus
+    mode: '0600'
+  no_log: true
   tags:
     - alert_manager_config
 

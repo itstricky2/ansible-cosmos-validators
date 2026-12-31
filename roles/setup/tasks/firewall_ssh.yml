@@ -1,0 +1,44 @@
+---
+# Runs before ssh.yml, so the new SSH port is already allowed when sshd moves to it.
+- name: Install ufw
+  apt:
+    name: ufw
+    state: present
+    update_cache: yes
+
+- name: Open ssh port
+  ufw:
+    rule: allow
+    port: '{{ ssh_port }}'
+    proto: tcp
+    src: '{{ bastion_ip }}'
+    comment: 'SSH Bastion'
+  when:
+    - type != 'bastion'
+  tags:
+    - firewall
+
+- name: Open ssh port (backup)
+  ufw:
+    rule: allow
+    port: 22
+    proto: tcp
+    src: '{{ bastion_ip }}'
+    comment: 'SSH Bastion (backup)'
+  when:
+    - type != 'bastion'
+  tags:
+    - firewall
+
+- name: Open bastion ssh ports
+  ufw:
+    rule: allow
+    port: '{{ ssh_port }}'
+    proto: tcp
+    src: '{{ item }}'
+    comment: 'Access to bastion from personal ip'
+  loop: '{{ allowed_ips }}'
+  when:
+    - type == 'bastion'
+  tags:
+    - firewall

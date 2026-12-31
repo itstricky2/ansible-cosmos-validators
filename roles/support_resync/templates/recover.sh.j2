@@ -1,7 +1,25 @@
 #!/bin/bash
+# Puts the data copy made by the resync script back in place.
+set -euo pipefail
 
-sudo service {{ cosmovisor_service_name }} stop
+SERVICE={{ cosmovisor_service_name }}
+cd {{ user_dir }}/{{ folder }}
+
+if [ ! -d data-old ]; then
+  echo "No data-old folder in $PWD. Nothing was changed." >&2
+  exit 1
+fi
+
+sudo systemctl stop "$SERVICE"
+trap 'sudo systemctl start "$SERVICE"' EXIT
 sleep 2
-rm {{ user_dir }}/{{ folder }}/data -rf
-cp {{ user_dir }}/{{ folder }}/data-old {{ user_dir }}/{{ folder }}/data -r
-sudo service {{ cosmovisor_service_name }} start
+
+# Live data stays in place until the copy is complete.
+rm -rf data-restore
+cp -a data-old data-restore
+# Keep the current signing state. The older one in the copy could allow a double-sign.
+if [ -f data/priv_validator_state.json ]; then
+  cp -a data/priv_validator_state.json data-restore/priv_validator_state.json
+fi
+rm -rf data
+mv data-restore data

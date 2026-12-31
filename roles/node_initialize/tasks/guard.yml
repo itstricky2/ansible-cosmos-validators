@@ -1,0 +1,23 @@
+---
+# The node home holds the validator key and the signing state that prevents double-signing.
+- name: Look for an existing node
+  stat:
+    path: '{{ user_dir }}/{{ folder }}/{{ item }}'
+  loop:
+    - config/priv_validator_key.json
+    - data/priv_validator_state.json
+    - data/application.db
+  loop_control:
+    label: '{{ item }}'
+  register: existing_node
+
+- name: Stop when a node already exists
+  assert:
+    that: >-
+      (reset_node | bool) or
+      (existing_node.results | selectattr('stat.exists') | list | length == 0)
+    fail_msg: >-
+      {{ user_dir }}/{{ folder }} on {{ inventory_hostname }} already holds a node. main.yml would delete it,
+      including its validator key and signing state. To change a running node use the upgrade and support
+      playbooks. To wipe it and start again, pass -e reset_node=true.
+    quiet: true

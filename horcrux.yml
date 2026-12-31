@@ -1,5 +1,8 @@
 - name: Horcrux Install
   hosts: '{{ target }}'
   gather_facts: false
+  # One signer at a time, and stop at the first failure, so the others keep signing.
+  serial: 1
+  any_errors_fatal: true
   roles:
     - horcrux_install

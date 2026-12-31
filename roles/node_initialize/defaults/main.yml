@@ -1,0 +1,3 @@
+---
+# main.yml wipes the node home. It stops when the home already holds a node, unless this is true.
+reset_node: false

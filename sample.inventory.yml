@@ -18,6 +18,8 @@ all:
 
 # Testnet
 testnet:
+  vars:
+    network: testnet
   hosts:
     dev01:
       ansible_host: <server_ip>
@@ -26,6 +28,8 @@ testnet:
 
 # Mainnet
 mainnet:
+  vars:
+    network: mainnet
   hosts:
     prod01:
       ansible_host: <server_ip>

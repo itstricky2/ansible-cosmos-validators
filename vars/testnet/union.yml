@@ -5,6 +5,7 @@ chain_id: union-testnet-10
 node_version: 'v1.3.0-rc2'
 # repo: 'https://github.com/unionlabs/union'
 binary: "https://github.com/unionlabs/union/releases/download/uniond%2Fv1.3.0-rc2/uniond-release-x86_64-linux"
+binary_checksum: 'sha256:573182736059022fa055cefaaac6c7331a0ea5b1b907956ab31cb6d980c738c1'
 binary_processing: default
 genesis: 'https://snapshots.polkachu.com/testnet-genesis/union/genesis.json'
 addrbook_file: 'https://snapshots.kjnodes.com/union-testnet/addrbook.json'

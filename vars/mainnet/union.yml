@@ -15,6 +15,7 @@ minimum_gas_price: '0au'
 # Upgrade v 1.2.3
 node_version: v1.2.3
 binary: "https://github.com/unionlabs/union/releases/download/uniond%2Fv1.2.3/uniond-release-x86_64-linux"
+binary_checksum: 'sha256:1efd580ca111913f77e9b47489a1474d0bcab89b996b1c1e6646e3942ffb99cc'
 
 upgrade_folder: v1.2.0
 

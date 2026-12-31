@@ -1,0 +1,3 @@
+---
+# Addresses that may reach the price feeder API. Only the telemetry server by default.
+price_feeder_allowed_ips: '{{ [telemetry_server] if telemetry_server is defined else [] }}'

@@ -2,7 +2,8 @@
 - name: Display all variables/facts known for a host
   debug:
     var: hostvars[inventory_hostname]
-  tags: debug
+  # Prints secrets from the inventory, so it only runs with --tags debug.
+  tags: [never, debug]
 
 - name: Get installed {{ daemon }} version
   command: "{{ user_dir }}/go/bin/{{ daemon }} version"
@@ -50,18 +51,7 @@
     - binary_install_needed
 
 - name: download pre-installed binary
-  when: 
+  import_tasks: fetch_binary.yml
+  when:
     - binary is defined
     - binary_install_needed
-  block:
-    - name: Install from binary zipped
-      include_tasks: binary_zip.yml
-      when: binary_processing == "zip"
-
-    - name: Install from binary tar gz
-      include_tasks: binary_targz.yml
-      when: binary_processing == "targz"
-
-    - name: Install from binary
-      include_tasks: binary_default.yml
-      when: binary_processing == "default"

@@ -27,5 +27,6 @@
     chown www-data:www-data /etc/nginx/.htpasswd
   args:
     executable: /bin/bash
+  no_log: true
   changed_when: false
   when: not htpasswd_file.stat.exists

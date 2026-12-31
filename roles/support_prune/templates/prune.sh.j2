@@ -1,7 +1,11 @@
 #!/bin/bash
+set -euo pipefail
 
-sudo service {{ chain }} stop
+SERVICE={{ cosmovisor_service_name }}
+
+# Pruning an open database corrupts it, so nothing happens unless the stop works.
+sudo systemctl stop "$SERVICE"
+trap 'sudo systemctl start "$SERVICE"' EXIT
 sleep 5
-{{ user_dir }}/go/bin/cosmprund prune ~/{{ folder }}/data
+{{ user_dir }}/go/bin/cosmprund prune {{ user_dir }}/{{ folder }}/data
 sleep 5
-sudo service {{ chain }} start

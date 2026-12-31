@@ -13,6 +13,18 @@
     dest: '{{ user_dir }}/.price_feeder/{{ chain }}.toml'
     mode: '0644'
 
+# systemd reads this as root. The service file itself is readable by every user.
+- name: Write the price feeder password
+  become: true
+  template:
+    src: price_feeder.env.j2
+    dest: '/etc/{{ chain }}_pf.env'
+    owner: root
+    group: root
+    mode: '0600'
+  no_log: true
+  when: price_feeder_password is defined
+
 - name: copy price feeder service file
   become: true
   template:
@@ -29,6 +41,22 @@
     rule: allow
     proto: tcp
     port: '{{ custom_port_prefix }}71'
+    src: '{{ item }}'
+    comment: 'Price feeder {{ chain }}'
+  loop: '{{ price_feeder_allowed_ips }}'
+
+- name: Remove the old rule that opened the port to everyone
+  become: true
+  ufw:
+    rule: allow
+    proto: tcp
+    port: '{{ custom_port_prefix }}71'
+    delete: true
+
+- name: Look for the price feeder service
+  stat:
+    path: '/etc/systemd/system/{{ chain }}_pf.service'
+  register: price_feeder_unit
 
 - name: start price feeder service
   become: true
@@ -37,3 +65,4 @@
     state: restarted
     daemon_reload: yes
     enabled: yes
+  when: price_feeder_unit.stat.exists

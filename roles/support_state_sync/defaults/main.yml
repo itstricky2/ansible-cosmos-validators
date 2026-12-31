@@ -1,0 +1,3 @@
+---
+# "type" is the host role, so it cannot tell mainnet from testnet. Set "network" on hosts in other groups.
+chain_network: '{{ network | default(target) }}'

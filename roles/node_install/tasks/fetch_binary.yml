@@ -1,0 +1,56 @@
+---
+# Downloads a prebuilt binary into go/bin. Shared by node_install and node_upgrade.
+# Uses a fresh folder each time, so chains cannot overwrite each other and no stale file is reused.
+- name: Warn when the binary has no checksum
+  debug:
+    msg: 'WARNING: {{ chain }} has no binary_checksum, so the download cannot be verified.'
+  when: binary_checksum is not defined
+
+- name: Install unzip
+  become: true
+  apt:
+    name: unzip
+    state: present
+  when: binary_processing == 'zip'
+
+- name: Create a download folder
+  tempfile:
+    state: directory
+    prefix: '{{ chain }}-'
+  register: binary_tmp
+
+- name: Download and install the binary
+  block:
+    - name: Download binary
+      get_url:
+        url: '{{ binary }}'
+        dest: "{{ binary_tmp.path }}/{{ binary_file }}"
+        checksum: '{{ binary_checksum | default(omit) }}'
+        mode: '0600'
+
+    - name: Unpack binary
+      unarchive:
+        src: "{{ binary_tmp.path }}/{{ binary_file }}"
+        dest: '{{ binary_tmp.path }}'
+        remote_src: true
+      when: binary_processing != 'default'
+
+    - name: Ensure go/bin exists
+      file:
+        path: '{{ user_dir }}/go/bin'
+        state: directory
+        mode: '0755'
+
+    - name: Copy binary
+      copy:
+        remote_src: true
+        src: '{{ binary_tmp.path }}/{{ daemon }}'
+        dest: '{{ user_dir }}/go/bin/{{ daemon }}'
+        mode: '0755'
+  vars:
+    binary_file: "{{ {'default': daemon, 'zip': 'download.zip', 'targz': 'download.tar.gz'}[binary_processing] }}"
+  always:
+    - name: Remove the download folder
+      file:
+        path: '{{ binary_tmp.path }}'
+        state: absent

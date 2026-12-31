@@ -1,0 +1,8 @@
+# Managed by Ansible (roles/setup)
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+PubkeyAuthentication yes
+{% if disable_root | default(true) | bool %}
+PermitRootLogin no
+{% endif %}
+AllowUsers {{ ansible_user }}

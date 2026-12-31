@@ -4,7 +4,8 @@ After=network-online.target
 
 [Service]
 User={{ ansible_user }}
-ExecStart=/usr/bin/sh -c 'echo {{ price_feeder_password }} | {{ user_dir }}/go/bin/{{ chain }}_price_feeder {{ user_dir }}/.price_feeder/{{ chain }}.toml'
+EnvironmentFile=/etc/{{ chain }}_pf.env
+ExecStart=/usr/bin/sh -c 'printf "%%s\\n" "$$PRICE_FEEDER_PASS" | {{ user_dir }}/go/bin/{{ chain }}_price_feeder {{ user_dir }}/.price_feeder/{{ chain }}.toml'
 Restart=always
 StartLimitInterval=0
 RestartSec=3

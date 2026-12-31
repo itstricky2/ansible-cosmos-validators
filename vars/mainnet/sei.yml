@@ -13,7 +13,7 @@ minimum_gas_price: '0.02usei'
 app_parameters:
   - regexp: "^sc-enable ="
     line: 'sc-enable = true'
-  - rregexp: "^ss-enable ="
+  - regexp: "^ss-enable ="
     line: 'ss-enable = true'
 
 #upgrade_folder: 'v2.5'
