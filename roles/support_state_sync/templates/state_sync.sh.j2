@@ -8,6 +8,11 @@ SNAP_RPC="https://{{ chain }}-rpc.polkachu.com:443"
 {% endif %}
 
 LATEST_HEIGHT=$(curl -fsS "$SNAP_RPC/block" | jq -r .result.block.header.height)
+# Bash runs commands hidden in a value it does arithmetic on, so accept digits only from the remote server.
+if ! [[ $LATEST_HEIGHT =~ ^[1-9][0-9]{3,17}$ ]]; then
+  echo "$SNAP_RPC gave no valid block height. The config was not changed." >&2
+  exit 1
+fi
 BLOCK_HEIGHT=$((LATEST_HEIGHT - 2000))
 TRUST_HASH=$(curl -fsS "$SNAP_RPC/block?height=$BLOCK_HEIGHT" | jq -r .result.block_id.hash)
 
