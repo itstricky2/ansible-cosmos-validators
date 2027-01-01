@@ -1,8 +1,23 @@
 ---
-- name: Upgrade
+- name: Upgrade one node at a time
   hosts: '{{ target }}'
   gather_facts: false
+  become: true
+  become_user: "{{ node_user }}"
+  serial: 1
+  any_errors_fatal: true
   vars_files:
     - '{{ var_file }}'
+  pre_tasks:
+    - name: Check the live service before replacing an active binary
+      include_role:
+        name: node_service_check
+      when: release_action == 'hotfix'
+
+    - name: Refuse a hotfix on an unverified chain
+      assert:
+        that: chain_upgrade_eligible
+      when: release_action == 'hotfix'
   roles:
-    - node_upgrade
+    - role: node_upgrade
+      when: release_action == 'stage' or not (already_up_to_date | default(false))

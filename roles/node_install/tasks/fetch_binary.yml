@@ -1,13 +1,17 @@
 ---
 # Downloads a prebuilt binary into go/bin. Shared by node_install and node_upgrade.
 # Uses a fresh folder each time, so chains cannot overwrite each other and no stale file is reused.
-- name: Warn when the binary has no checksum
-  debug:
-    msg: 'WARNING: {{ chain }} has no binary_checksum, so the download cannot be verified.'
-  when: binary_checksum is not defined
+- name: Require the release digest and a supported format before downloading
+  assert:
+    that:
+      - binary_checksum | default('') is match('^sha256:[0-9a-f]{64}$')
+      - binary_processing in ['default', 'zip', 'targz']
+      - binary is match('^https://')
+    fail_msg: 'Pin the exact HTTPS release, SHA-256 digest and format for {{ chain }}.'
 
 - name: Install unzip
   become: true
+  become_user: root
   apt:
     name: unzip
     state: present
@@ -25,7 +29,7 @@
       get_url:
         url: '{{ binary }}'
         dest: "{{ binary_tmp.path }}/{{ binary_file }}"
-        checksum: '{{ binary_checksum | default(omit) }}'
+        checksum: '{{ binary_checksum }}'
         mode: '0600'
 
     - name: Unpack binary
@@ -44,7 +48,7 @@
     - name: Copy binary
       copy:
         remote_src: true
-        src: '{{ binary_tmp.path }}/{{ daemon }}'
+        src: '{{ binary_tmp.path }}/{{ binary_member | default(daemon) }}'
         dest: '{{ user_dir }}/go/bin/{{ daemon }}'
         mode: '0755'
   vars:

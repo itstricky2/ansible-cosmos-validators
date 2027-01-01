@@ -2,10 +2,10 @@
 - name: Gather systemd service facts
   service_facts:
   register: service_facts_result
-  failed_when: false
 
 - name: Determine expected cosmovisor service unit name
   set_fact:
+    release_intent: "{{ upgrade_mode | default('stage' if upgrade_folder is defined else 'hotfix') }}"
     chain_service_unit: '{{ cosmovisor_service_name }}.service'
     known_services: "{{ ansible_facts.services | default({}) }}"
 
@@ -59,34 +59,43 @@
   set_fact:
     chain_upgrade_eligible: '{{ chain_service_eligible and chain_id_verified }}'
 
-- name: Get running daemon version
-  # Reads the binary cosmovisor's "current" symlink actually points to for
-  # this chain's home folder - not {{ user_dir }}/go/bin/{{ daemon }}, which
-  # is a shared build-output path that any other build for this daemon name
-  # (e.g. a different network's instance on the same host) can silently
-  # overwrite, making it unreliable for detecting what's actually running.
-  command: '{{ user_dir }}/{{ folder }}/cosmovisor/current/bin/{{ daemon }} version'
-  register: installed_daemon_version
-  changed_when: false
-  failed_when: false
+- name: Do not skip a stopped or unhealthy hotfix canary on a retry
+  assert:
+    that: chain_upgrade_eligible
+    fail_msg: 'A configured hotfix target is disabled, stopped or serving an unexpected chain. Reconcile it first.'
+  when: release_intent == 'hotfix' and chain_service_present
+
+- name: Get the live application version (a replaced file can differ from the running process)
+  uri:
+    url: 'http://127.0.0.1:{{ custom_port_prefix }}57/abci_info'
+    timeout: 5
+  register: live_version
   when: chain_upgrade_eligible
 
-# ">=" not "==": a host already running a newer release than node_version
-# (stale vars) must not be "upgraded" - that would overwrite the upgrade
-# folder with an older build.
-- name: Determine if already on target version
+- name: Record live version
+  set_fact:
+    running_version: "{{ live_version.json.result.response.version | default('') }}"
+
+- name: Refuse a patch across app majors
+  assert:
+    that: (running_version | regex_replace('^v', '')).split('.')[0] == hotfix_major | string
+    fail_msg: 'This release requires app major {{ hotfix_major }}. Follow the upstream migration procedure.'
+  when: chain_upgrade_eligible and hotfix_major is defined
+
+- name: Never downgrade an active daemon
   set_fact:
     already_up_to_date: >-
       {{ chain_upgrade_eligible and
-         installed_daemon_version.rc == 0 and
-         (installed_daemon_version['stdout_lines'][0] | regex_replace('^v', ''))
-           is version(node_version | regex_replace('^v', ''), '>=') }}
-  when: chain_upgrade_eligible
+         ((running_version | release_matches(daemon_version_expected | default(node_version))) or
+          (running_version | release_newer(daemon_version_expected | default(node_version)))) }}
 
-- name: Default already_up_to_date (not eligible)
-  set_fact:
-    already_up_to_date: false
-  when: not chain_upgrade_eligible
+- name: Verify progress on an already switched hotfix before touching other hosts
+  include_role:
+    name: node_upgrade
+    tasks_from: verify_active.yml
+  when:
+    - release_intent == 'hotfix' and already_up_to_date and not (dry_run | default(false) | bool)
+    - running_version | release_matches(daemon_version_expected | default(node_version))
 
 - name: Report {{ chain }} service check for {{ inventory_hostname }}
   debug:
@@ -99,4 +108,4 @@
       - "chain-id verified: {{ chain_id_verified }} (expected {{ chain_id }}, RPC reported {{ rpc_status.json.result.node_info.network | default('n/a') }})"
       - "eligible for upgrade: {{ chain_upgrade_eligible }}"
       - "already up to date: {{ already_up_to_date }}"
-      - "current version: {{ installed_daemon_version.stdout_lines[0] | default('n/a') }}, target version: {{ node_version }}"
+      - "current version: {{ running_version | default('n/a', true) }}, target version: {{ daemon_version_expected | default(node_version) }}"

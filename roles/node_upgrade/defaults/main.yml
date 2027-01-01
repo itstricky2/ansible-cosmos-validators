@@ -1,0 +1,4 @@
+---
+cosmovisor_root: '{{ user_dir }}/{{ folder }}/cosmovisor'
+release_directory: '{{ cosmovisor_root }}/upgrades/{{ upgrade_folder }}'
+release_action: "{{ upgrade_mode | default('stage' if upgrade_folder is defined else 'hotfix') }}"
