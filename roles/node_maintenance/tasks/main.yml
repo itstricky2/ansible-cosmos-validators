@@ -6,6 +6,10 @@
   vars:
     managed_unit: '{{ cosmovisor_service_name }}'
 
+- name: Reject unrecognized wasm locations
+  assert:
+    that: wasm | default('') in ['', 'inside', 'outside']
+
 - name: Install local maintenance dependencies
   become: true
   become_user: root
@@ -29,6 +33,12 @@
     - archives.py
     - state_sync.py
 
+- name: Keep scheduled jobs bound to the same loaded service and home
+  copy:
+    src: '{{ role_path }}/../node_account/files/check_unit.py'
+    dest: '{{ maintenance_dir }}/check_unit.py'
+    mode: '0700'
+
 - name: Save only the non-secret parameters for this node
   copy:
     content: '{{ maintenance_config | to_nice_json }}'
@@ -37,6 +47,8 @@
   vars:
     maintenance_config:
       unit: '{{ cosmovisor_service_name }}'
+      user: '{{ node_user }}'
+      daemon: '{{ daemon }}'
       home: '{{ user_dir }}/{{ folder }}'
       pruner: '{{ user_dir }}/go/bin/cosmprund'
       rpc_port: '{{ custom_port_prefix }}57'

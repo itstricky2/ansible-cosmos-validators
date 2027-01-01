@@ -1,0 +1,8 @@
+---
+- name: Validate in staging, preserve local state, activate and verify block progress
+  command:
+    argv:
+      - /usr/bin/python3
+      - '{{ maintenance_dir }}/maintenance.py'
+      - restore
+      - '{{ downloaded_snapshot.path }}'

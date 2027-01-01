@@ -1,5 +1,8 @@
 """Stream CometBFT snapshots. Never unpack archive-supplied signing state."""
+import hashlib
 import json
+import re
+import sys
 import shutil
 import subprocess
 import tarfile
@@ -29,8 +32,11 @@ def tree_size(root):
 def read_archive(archive, destination=None, wasm_only=False):
     """Validate while decompressing. Only ever create files in a fresh private stage."""
     roots = {"wasm"} if wasm_only else {"data", "wasm"}
+    with Path(archive).open("rb") as source:
+        if source.read(4) != b"\x04\x22\x4d\x18":
+            raise ValueError("Expected an LZ4 frame")
     database = False
-    wasm = False
+    locations = set()
     seen = set()
     with subprocess.Popen(["lz4", "-dc", str(archive)], stdout=subprocess.PIPE) as decoder:
         with decoder.stdout, tarfile.open(fileobj=decoder.stdout, mode="r|") as stream:
@@ -40,6 +46,7 @@ def read_archive(archive, destination=None, wasm_only=False):
                     continue
                 if (not name.parts or name.parts[0] not in roots or ".." in name.parts
                         or not (entry.isdir() or entry.isreg()) or entry.issparse() or name in seen
+                        or ((len(name.parts) == 1 or name.parts == ("data", "wasm")) and not entry.isdir())
                         or name.name in {"priv_validator_key.json", "node_key.json"}
                         or entry.size < 0):
                     raise ValueError("Invalid snapshot path, duplicate or non-regular entry")
@@ -51,8 +58,10 @@ def read_archive(archive, destination=None, wasm_only=False):
                 if entry.isfile() and entry.size:
                     if len(name.parts) >= 2 and name.parts[0] == "data" and name.parts[1] == "application.db":
                         database = True
-                    if name.parts[0] == "wasm":
-                        wasm = True
+                    if name.parts[0] == "wasm" and len(name.parts) > 1 and name.parts[1] != "cache":
+                        locations.add("outside")
+                    if name.parts[:2] == ("data", "wasm") and len(name.parts) > 2 and name.parts[2] != "cache":
+                        locations.add("inside")
                 if destination is None:
                     continue
                 target = destination / name
@@ -72,8 +81,44 @@ def read_archive(archive, destination=None, wasm_only=False):
                     raise ValueError("Unexpected trailing archive data")
         if decoder.wait() != 0:
             raise ValueError("Snapshot decompression failed")
-    if not (wasm if wasm_only else database):
+    if not (locations if wasm_only else database):
         raise ValueError("Missing expected snapshot contents")
+    return locations
+
+
+def validate_wasm(home, location, available):
+    if location not in ("", "inside", "outside"):
+        raise ValueError("Unknown wasm layout")
+    for name, path in (("inside", home / "data/wasm"), ("outside", home / "wasm")):
+        if path.is_symlink():
+            raise ValueError("Unexpected wasm link")
+        if name not in available and (location == name or (path.exists() and any(path.iterdir()))):
+            raise ValueError(f"Missing {name} wasm data. Refusing to discard contract state.")
+
+
+def require_snapshot_pruner(pruner):
+    """Some cosmprund builds support pruning but cannot report a snapshot height."""
+    help_text = subprocess.run([pruner, "--help"], capture_output=True, text=True, timeout=15)
+    commands = re.findall(r"^\s*(?:cosmprund\s+)?(prune|db-info)(?=\s|$)",
+                          help_text.stdout + "\n" + help_text.stderr, re.MULTILINE)
+    if help_text.returncode or set(commands) != {"prune", "db-info"}:
+        raise RuntimeError("Snapshots need a cosmprund build with prune and db-info commands")
+
+
+def require_remote(prefix):
+    """Check cron's actual configuration and read access before any downtime."""
+    if not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]*:[A-Za-z0-9_-][A-Za-z0-9_.-]*"
+                        r"(?:/[A-Za-z0-9_-][A-Za-z0-9_.-]*)*/(?:mainnet|testnet)", prefix):
+        raise ValueError("Expected a named rclone remote, bucket and network")
+    remotes = subprocess.run(["rclone", "listremotes", "--ask-password=false"],
+                             text=True, capture_output=True, timeout=20)
+    if remotes.returncode or prefix.split(":")[0] + ":" not in remotes.stdout.splitlines():
+        raise RuntimeError("Configure the snapshot remote for the service account")
+    listing = subprocess.run(["rclone", "lsf", prefix, "--max-depth", "1", "--retries", "1",
+                              "--ask-password=false"], stdout=subprocess.DEVNULL,
+                             stderr=subprocess.DEVNULL, timeout=60)
+    if listing.returncode:
+        raise RuntimeError("Cannot list the snapshot destination. Verify the network prefix and permissions.")
 
 
 def compress(folder, paths, target):
@@ -90,14 +135,16 @@ def compress(folder, paths, target):
                 raise RuntimeError("tar failed, refusing to publish a partial snapshot")
 
 
-def produce(home, config, output):
-    """Must run under the node lock, while the service is stopped."""
-    pruner = config["pruner"]
-    subprocess.run([pruner, "prune", str(home / "data")], check=True)
+def snapshot_height(home, pruner):
     info = subprocess.check_output([pruner, "db-info", str(home / "data")])
     height = int(json.loads(info)["last_block_height"])
     if height <= 0:
         raise ValueError("Invalid snapshot height")
+    return height
+
+
+def produce(home, config, output, height):
+    """Read the stopped, successfully pruned database without modifying it."""
     output.mkdir(parents=True, exist_ok=True)
     work = Path(tempfile.mkdtemp(dir=output, prefix="snapshot-"))
     version = f"{config['chain']}_{height}_{uuid4().hex[:12]}"
@@ -130,6 +177,20 @@ def publish(work, version, height, chain, prefix):
                         f"{directory}/{latest}"], check=True)
     metadata = work / "metadata.txt"
     now = datetime.now(timezone.utc).isoformat()
-    metadata.write_text(f"FILENAME: {version}.tar.lz4\nCREATED ON: {now}\nBLOCK_HEIGHT: {height}\n")
+    digest = hashlib.sha256()
+    with (work / objects[0][0]).open("rb") as source:
+        for chunk in iter(lambda: source.read(1024 * 1024), b""):
+            digest.update(chunk)
+    metadata.write_text(f"FILENAME: {version}.tar.lz4\nCREATED ON: {now}\nBLOCK_HEIGHT: {height}\n"
+                        f"SHA256: {digest.hexdigest()}\n")
     subprocess.run(["rclone", "copyto", str(metadata), remote + "/metadata.txt"], check=True)
     shutil.rmtree(work)
+
+
+if __name__ == "__main__":
+    if sys.argv[1] == "check-pruner":
+        require_snapshot_pruner(sys.argv[2])
+    else:
+        # Run on the target before an explicit bootstrap reset can delete anything.
+        archive, directory, wasm = sys.argv[1:]
+        validate_wasm(Path(directory), wasm, read_archive(archive))

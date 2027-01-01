@@ -8,12 +8,24 @@
   vars_files:
     - '{{ var_file }}'
   pre_tasks:
-    - name: Check snapshot prerequisites before enabling any schedules
+    - name: Check optional genesis publication before enabling either schedule
+      assert:
+        that:
+          - genesis_endpoint | default('') is match('^https://[^/]+')
+          - snapshot_profile | default('') | length > 0
+        fail_msg: 'Use a separate HTTPS genesis_endpoint and a named snapshot_profile.'
+      when: snapshot_profile is defined
+
+    - name: Check snapshot prerequisites before enabling either schedule
       include_role:
-        name: node_maintenance
-        tasks_from: pruner.yml
+        name: support_snapshot
+        tasks_from: preflight.yml
   roles:
-    - support_resync
-    - support_snapshot
     - role: support_genesis
       when: snapshot_profile is defined
+    - support_resync
+  tasks:
+    - name: Use the maintenance installation shared with resync
+      include_role:
+        name: support_snapshot
+        tasks_from: install.yml

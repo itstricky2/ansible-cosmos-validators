@@ -257,11 +257,13 @@ class Node:
             if action in ("snapshot", "prune"):
                 if not os.access(self.cfg["pruner"], os.X_OK):
                     raise RuntimeError("Install cosmprund before maintenance")
-                if action == "snapshot" and not all(shutil.which(c) for c in ("rclone", "lz4", "tar")):
-                    raise RuntimeError("Install tar, LZ4 and rclone before snapshotting")
                 if action == "snapshot":
+                    self.require_running()
+                    if not all(shutil.which(c) for c in ("rclone", "lz4", "tar")):
+                        raise RuntimeError("Install tar, LZ4 and rclone before snapshotting")
                     output = Path(args.output).resolve()
-                    if output.is_relative_to(self.data) or output.is_relative_to(self.home / "wasm"):
+                    if output == self.home or any(output.is_relative_to(path) for path in
+                                                  (self.data, self.home / "wasm", self.ops, self.config.parent)):
                         raise ValueError("Snapshot output may not be inside the source")
                     output.mkdir(parents=True, exist_ok=True)
                     archives.space(output)
@@ -269,16 +271,25 @@ class Node:
                         raise ValueError("Missing external wasm data")
                     if self.cfg["wasm"] == "inside" and not (self.data / "wasm").is_dir():
                         raise ValueError("Missing embedded wasm data")
+                    included = {"inside", "outside"} if self.cfg["wasm"] == "outside" else {"inside"}
+                    archives.validate_wasm(self.home, self.cfg["wasm"], included)
+                    archives.require_snapshot_pruner(self.cfg["pruner"])
+                    archives.require_remote(args.prefix)
                 self.require_running()
                 self.stop()
                 state = self.check_state()
+                subprocess.run([self.cfg["pruner"], "prune", str(self.data)], check=True)
                 if action == "prune":
-                    subprocess.run([self.cfg["pruner"], "prune", str(self.data)], check=True)
-                else:
-                    work, version, height = archives.produce(self.home, self.cfg, output)
-                self.start(state)
-                if action == "snapshot":
-                    archives.publish(work, version, height, self.cfg["chain"], args.prefix)
+                    self.start(state)
+                    return
+                height = archives.snapshot_height(self.home, self.cfg["pruner"])
+                # Once the database passes db-info, a tar/output error alone must
+                # not leave an otherwise healthy node stopped. start verifies state.
+                try:
+                    work, version, height = archives.produce(self.home, self.cfg, output, height)
+                finally:
+                    self.start(state)
+                archives.publish(work, version, height, self.cfg["chain"], args.prefix)
                 return
 
             archives.space(self.ops)
@@ -287,13 +298,8 @@ class Node:
                 if action == "recover":
                     self.recover(stage)
                 elif action == "restore":
-                    archives.read_archive(args.archive, stage)
-                    if self.cfg["wasm"] == "outside" and not (stage / "wasm").is_dir():
-                        raise ValueError("Missing external wasm data")
-                    if self.cfg["wasm"] == "inside" and not (stage / "data/wasm").is_dir():
-                        raise ValueError("Missing embedded wasm data")
-                    if (self.home / "wasm").exists() and not (stage / "wasm").exists():
-                        raise ValueError("Refusing to discard existing external wasm data")
+                    locations = archives.read_archive(args.archive, stage)
+                    archives.validate_wasm(self.home, self.cfg["wasm"], locations)
                     self.activate(stage, self.config.read_text(), swap_wasm=(stage / "wasm").exists())
                 else:
                     servers = read_json(HERE / "rpc.json")
@@ -314,4 +320,9 @@ if __name__ == "__main__":
     snapshot = commands.add_parser("snapshot")
     snapshot.add_argument("output")
     snapshot.add_argument("prefix")
-    Node(read_json(HERE / "node.json")).run(parser.parse_args())
+    from check_unit import check_unit
+
+    args = parser.parse_args()
+    config = read_json(HERE / "node.json")
+    check_unit(config["unit"], config["user"], config["home"], config["daemon"])
+    Node(config).run(args)

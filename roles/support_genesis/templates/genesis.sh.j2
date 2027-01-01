@@ -1,6 +1,6 @@
 #!/bin/bash
 set -euo pipefail
 cd {{ (user_dir ~ '/' ~ folder ~ '/config') | quote }}
-aws s3 --endpoint-url {{ genesis_endpoint | default(snapshot_endpoint) | quote }} --acl public-read \
+aws s3 --endpoint-url {{ genesis_endpoint | quote }} --acl public-read \
     cp genesis.json {{ ('s3://' ~ ('testnet-genesis' if chain_network == 'testnet' else 'genesis') ~ '/' ~ chain ~ '/') | quote }} \
     --profile {{ snapshot_profile | quote }}

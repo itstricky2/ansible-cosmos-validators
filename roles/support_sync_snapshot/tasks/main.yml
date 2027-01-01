@@ -1,36 +1,12 @@
 ---
-- name: Require an explicit HTTPS archive
-  assert:
-    that: snapshot_url | default('') is match('^https://')
-    fail_msg: 'Supply a current, trusted HTTPS snapshot_url for {{ chain_id }}.'
-
-- name: Allocate a unique download in the node home
-  tempfile:
-    state: file
-    path: '{{ user_dir }}/{{ folder }}'
-    suffix: .tar.lz4
-  register: downloaded_snapshot
-
 - name: Stage and activate a complete snapshot
   block:
-    - name: Download the snapshot
-      get_url:
-        url: '{{ snapshot_url }}'
-        dest: '{{ downloaded_snapshot.path }}'
-        mode: '0600'
-        force: true
-        checksum: '{{ snapshot_checksum | default(omit) }}'
-      no_log: true
+    - include_role:
+        name: node_maintenance
+        tasks_from: download.yml
 
-    - name: Validate in staging, preserve local state, activate and verify block progress
-      command:
-        argv:
-          - /usr/bin/python3
-          - '{{ maintenance_dir }}/maintenance.py'
-          - restore
-          - '{{ downloaded_snapshot.path }}'
+    - import_tasks: activate.yml
   always:
-    - name: Remove only this run's temporary download
-      file:
-        path: '{{ downloaded_snapshot.path }}'
-        state: absent
+    - include_role:
+        name: node_maintenance
+        tasks_from: cleanup.yml

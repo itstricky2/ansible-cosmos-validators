@@ -1,40 +1,8 @@
 ---
-- name: Check the pruning tool
+- import_tasks: preflight.yml
+
+- name: Install the maintenance guard only after validating the job
   include_role:
     name: node_maintenance
-    tasks_from: pruner.yml
 
-- name: Install the snapshot transfer tool
-  become: true
-  become_user: root
-  apt:
-    name: rclone
-    state: present
-
-- name: Require the snapshot network
-  assert:
-    that: network | default('') in ['mainnet', 'testnet']
-
-- name: Create directory
-  file:
-    path: '{{ snapshot_dir }}'
-    state: directory
-    mode: '0755'
-    owner: '{{ node_user }}'
-    group: '{{ node_user }}'
-
-- name: Copy snapshot script
-  template:
-    src: 'snapshot.sh.j2'
-    dest: '{{ snapshot_dir }}/{{ chain }}.sh'
-    owner: '{{ node_user }}'
-    group: '{{ node_user }}'
-    mode: '0700'
-
-- name: Create cronjob
-  cron:
-    user: '{{ node_user }}'
-    name: '{{ chain }} snapshot'
-    minute: '{{ snapshot_minute }}'
-    hour: '{{ snapshot_hour }}'
-    job: '/bin/bash {{ snapshot_dir }}/{{ chain }}.sh >> {{ snapshot_dir }}/cron.log 2>&1'
+- import_tasks: install.yml
