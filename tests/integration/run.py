@@ -231,6 +231,22 @@ def late():
         put(link / "bin/gaiad", "#!/bin/sh\necho 29.2.0\n", 0o755)
         link.unlink()
         link.symlink_to("genesis")
+    # A staged executable can report the expected version even if its bytes changed.
+    candidate = Path("/home/cosmos/alpha/.gaia/cosmovisor/upgrades/v29.1.0/bin/gaiad")
+    approved = "sha256:" + hashlib.sha256(candidate.read_bytes()).hexdigest()
+    raw = options + f" binary_checksum_measured=true binary_checksum={approved}"
+    archive = options + " binary_checksum_measured=true binary_processing=targz"
+    archive_digest = "sha256:" + hashlib.sha256(b"synthetic archive").hexdigest()
+    archive += f" binary_checksum={archive_digest} verified_binary_checksum={archive_digest}"
+    archive += f" binary_member_checksum={approved}"
+    put(candidate, "#!/bin/sh\ntouch /home/cosmos/alpha/unchecked-staged\necho 29.2.0\n", 0o755)
+    play("upgrade_fleet", raw + " dry_run=true", error="independent trusted source")
+    play("upgrade_fleet", raw + f" verified_binary_checksum={approved}", error="executable checksum")
+    play("upgrade_fleet", archive, error="executable checksum")
+    assert not events() and not Path("/home/cosmos/alpha/unchecked-staged").exists()
+    put(candidate, "#!/bin/sh\necho 29.2.0\n", 0o755)
+    play("upgrade_fleet", archive + " dry_run=true", expected="WILL UPGRADE (2)")
+    assert not events()
     put(FIX / "owner", "fixtureadmin")
     play("upgrade_fleet", options, error="Never replace a service under the wrong identity")
     assert not events()
@@ -257,7 +273,7 @@ def late():
     put(FIX / "chain", "cosmoshub-4")
     put(FIX / "version", "29.2.0")
     (FIX / "fail-started").unlink()
-    play("upgrade_fleet", options)
+    play("upgrade_fleet", archive)
     assert events() == ["alpha stopped", "alpha started", "beta stopped", "beta started"]
 
 
@@ -413,7 +429,8 @@ http {
         digest = "sha256:" + hashlib.sha256(path.read_bytes()).hexdigest()
         args = (f"snapshot_checksum={digest}" if kind == "snapshot" else
                 f"binary=https://localhost:18443/{filename} binary_processing={kind} binary_member={member} "
-                f"binary_checksum={digest} verified_binary_checksum={digest}")
+                f"binary_checksum={digest} verified_binary_checksum={digest} "
+                f"binary_member_checksum=sha256:{hashlib.sha256(body).hexdigest()}")
         play("tests/integration/download", args)
         assert not list(home.glob(".snapshot-*"))
         path.write_bytes(path.read_bytes() + b"changed")

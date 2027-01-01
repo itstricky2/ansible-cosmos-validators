@@ -6,6 +6,8 @@ node_version: 'v1.8.0-rc0'
 binary: 'https://stable-data-dist.s3.us-east-1.amazonaws.com/testnet/binary/stabled-1.8.0-rc0-linux-amd64-testnet.tar.gz'
 # Observed over HTTPS. Require independent confirmation before deployment (OPERATIONS.md).
 binary_checksum_measured: true
+# SHA-256 of the executable inside this exact archive, including for late activation.
+binary_member_checksum: 'sha256:c34ef7f0d473207b5b29f9b34ef2c22ffb14fe71e16e1be6966205fc5a74c54b'
 binary_checksum: 'sha256:a88622fcd06a18348f6d768b9a9dae16bab30f54e7fedb744c15a960d3c34b53'
 binary_processing: targz
 genesis: 'https://stable-data-dist.s3.us-east-1.amazonaws.com/testnet/configuration/genesis.zip'

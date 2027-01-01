@@ -15,3 +15,9 @@
       from an independent trusted source for this exact asset before using it.
     quiet: true
   when: binary_checksum_measured | default(false) | bool
+
+- name: Require an executable digest for a measured archive
+  assert:
+    that: binary_member_checksum | default('') is match('^sha256:[0-9a-f]{64}$')
+    fail_msg: 'Pin the member checksum for this exact release archive.'
+  when: binary_checksum_measured | default(false) | bool and binary_processing != 'default'

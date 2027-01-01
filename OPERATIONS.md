@@ -86,7 +86,10 @@ independent publisher SHA-256 or signed attestation was unavailable during revie
 For these three, obtain the **exact asset** digest independently from a trusted publisher
 channel. Supply that value as `verified_binary_checksum` in `sha256:<digest>` format for
 the selected release. Never copy the observation into the verification field. Ansible
-checks equality before downloading and checks the downloaded bytes. The operator is
+checks equality before downloading and checks the downloaded bytes. For measured
+archives, `binary_member_checksum` identifies the exact extracted executable. Late
+planning and activation also check the measured executable before invoking its version
+command. Recheck the member digest when changing either archive. The operator is
 responsible for the independent source. Leave the release on hold if evidence is missing
 or disagrees. Recheck the archive member, daemon version and upgrade plan when changing tags.
 A missing or ambiguous live ABCI application version blocks hotfixes.

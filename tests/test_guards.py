@@ -58,7 +58,10 @@ class Profiles(unittest.TestCase):
         self.assertEqual(load("vars/mainnet/celestia.yml")["chain_id"], "celestia")
         self.assertRegex(load("vars/mainnet/dydx.yml")["binary_member"], "^build/dydxprotocold")
         for name in ("mainnet/dydx", "testnet/sphinx", "testnet/stable"):
-            self.assertIs(load(f"vars/{name}.yml")["binary_checksum_measured"], True)
+            profile = load(f"vars/{name}.yml")
+            self.assertIs(profile["binary_checksum_measured"], True)
+            if profile["binary_processing"] != "default":
+                self.assertRegex(profile["binary_member_checksum"], r"^sha256:[a-f0-9]{64}$")
         stable = load("vars/testnet/stable.yml")
         self.assertEqual(stable["upgrade_folder"], stable["node_version"])
         self.assertNotIn("snapshot_url", stable)

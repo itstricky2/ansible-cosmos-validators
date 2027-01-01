@@ -33,6 +33,12 @@
         remote_src: true
       when: binary_processing != 'default'
 
+    - name: Verify the executable before copying a measured release
+      include_tasks: check_executable.yml
+      vars:
+        candidate_path: '{{ binary_tmp.path }}/{{ binary_member | default(daemon) }}'
+      when: binary_checksum_measured | default(false) | bool
+
     - name: Ensure go/bin exists
       file:
         path: '{{ user_dir }}/go/bin'

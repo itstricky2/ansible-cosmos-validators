@@ -9,6 +9,8 @@ binary_member: build/dydxprotocold-v8.0.7-linux-amd64
 binary: https://github.com/dydxprotocol/v4-chain/releases/download/protocol%2Fv8.0.7/dydxprotocold-v8.0.7-linux-amd64.tar.gz
 # Observed over HTTPS. Require independent confirmation before deployment (OPERATIONS.md).
 binary_checksum_measured: true
+# SHA-256 of the executable inside this exact archive, including for late activation.
+binary_member_checksum: 'sha256:efd23d32df66f0142d37718e07a23bfdb699f05802cb148c9238b20ef74b9dc1'
 binary_checksum: 'sha256:58a13abc5e8d9bce0dd244895d4e4356e815ff8eff678652c11ae0933660554b'
 genesis: 'https://snapshots.polkachu.com/genesis/dydx/genesis.json'
 addrbook_file: 'https://snapshots.polkachu.com/addrbook/dydx/addrbook.json'

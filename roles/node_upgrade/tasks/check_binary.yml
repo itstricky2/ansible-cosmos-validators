@@ -1,4 +1,10 @@
 ---
+- name: Recheck a measured binary at the point of use
+  include_role:
+    name: node_install
+    tasks_from: verify_existing.yml
+  when: binary_checksum_measured | default(false) | bool
+
 - name: Read candidate binary version
   command:
     argv: ['{{ candidate_path }}', version]
