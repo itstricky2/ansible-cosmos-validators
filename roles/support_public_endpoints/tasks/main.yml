@@ -42,47 +42,125 @@
     state: present
     update_cache: yes
 
-- name: Copy nginx main config file
+- name: Check protected origin configuration before replacing any site
   become: true
-  template:
-    src: 'nginx_conf.j2'
-    dest: '/etc/nginx/nginx.conf'
-    owner: 'root'
-    group: 'root'
-    mode: '0644'
+  when: partner | default('') in ['skip', 'skip_extra'] or origin_tls | bool
+  block:
+    - name: Require absolute certificate paths
+      assert:
+        that:
+          - origin_certificate is match('^/[A-Za-z0-9_./-]+$')
+          - origin_certificate_key is match('^/[A-Za-z0-9_./-]+$')
 
-- name: Copy nginx config file for rpc
-  become: true
-  template:
-    src: 'rpc_nginx_conf.j2'
-    dest: '/etc/nginx/sites-enabled/{{chain}}-rpc'
-    owner: 'root'
-    group: 'root'
-    mode: '0644'
+    - name: Check the origin certificate covers both hosts and is not expiring
+      command:
+        argv: [openssl, x509, -in, '{{ origin_certificate }}', -noout, -checkend, '86400', -checkhost, '{{ item }}.{{ domain }}']
+      register: cert_check
+      changed_when: false
+      failed_when: cert_check.rc != 0 or 'does match certificate' not in cert_check.stdout
+      loop: ['{{ rpc }}', '{{ api }}']
 
-- name: Copy nginx config file for api
-  become: true
-  template:
-    src: 'api_nginx_conf.j2'
-    dest: '/etc/nginx/sites-enabled/{{chain}}-api'
-    owner: 'root'
-    group: 'root'
-    mode: '0644'
+    - name: Check key ownership and mode without reading its contents
+      stat:
+        path: '{{ origin_certificate_key }}'
+        get_checksum: false
+        get_mime: false
+        follow: true
+      register: tls_key
+      failed_when: >-
+        not tls_key.stat.exists or not tls_key.stat.isreg or tls_key.stat.uid != 0 or
+        tls_key.stat.mode not in ['0400', '0600']
 
-- name: restart nginx service
+- name: Set up Basic authentication only on protected partner routes
   become: true
-  systemd:
-    name: nginx
-    state: restarted
-    daemon_reload: yes
-    enabled: yes
-  changed_when: false
+  when: partner | default('') in ['skip', 'skip_extra']
+  block:
+    - name: Install password file utility
+      apt:
+        name: apache2-utils
+        state: present
+
+    - name: Create the credential file without putting the password in argv
+      command:
+        argv: [htpasswd, -iBc, /etc/nginx/.htpasswd, '{{ skip_user }}']
+        stdin: '{{ skip_password }}'
+        creates: /etc/nginx/.htpasswd
+      no_log: true
+
+    - name: Restrict the password file
+      file:
+        path: /etc/nginx/.htpasswd
+        mode: '0640'
+        owner: root
+        group: www-data
+
+- name: Validate the new origin configuration and roll back on errors
+  become: true
+  vars:
+    origin_files:
+      - {src: nginx_conf.j2, path: /etc/nginx/nginx.conf}
+      - {src: rpc_nginx_conf.j2, path: '/etc/nginx/sites-enabled/{{ chain }}-rpc'}
+      - {src: api_nginx_conf.j2, path: '/etc/nginx/sites-enabled/{{ chain }}-api'}
+  block:
+    - name: Check which files will be replaced
+      stat:
+        path: '{{ item.path }}'
+      loop: '{{ origin_files }}'
+      register: origin_before
+
+    # Ansible backup=true would leave copies inside the sites-enabled wildcard.
+    - name: Retain previous configuration in memory until validation succeeds
+      slurp:
+        src: '{{ item.item.path }}'
+      loop: "{{ origin_before.results | selectattr('stat.exists') | list }}"
+      register: previous_sites
+      no_log: true
+
+    - name: Apply the new configuration
+      block:
+        - name: Render the shared configuration and both sites
+          template:
+            src: '{{ item.src }}'
+            dest: '{{ item.path }}'
+            owner: root
+            group: root
+            mode: '0644'
+          loop: '{{ origin_files }}'
+          register: rendered_sites
+
+        - name: Test the entire origin configuration before reload
+          command: nginx -t
+          changed_when: false
+
+        - name: Enable nginx after validation
+          systemd:
+            name: nginx
+            enabled: true
+            state: "{{ 'reloaded' if rendered_sites.changed else 'started' }}"
+      rescue:
+        - name: Restore previous configuration files
+          copy:
+            content: '{{ item.content | b64decode }}'
+            dest: '{{ item.source }}'
+            mode: '{{ item.item.stat.mode }}'
+          loop: '{{ previous_sites.results }}'
+          no_log: true
+          diff: false
+
+        - name: Remove only files absent before this run
+          file:
+            path: '{{ item.item.path }}'
+            state: absent
+          loop: "{{ origin_before.results | rejectattr('stat.exists') | list }}"
+
+        - fail:
+            msg: 'Origin validation or reload failed. Verify the previous configuration before retrying.'
 
 - name: Allow Cloudflare to reach nginx
   become: true
   ufw:
     rule: allow
-    port: '80'
+    port: "{{ '443' if (partner | default('') in ['skip', 'skip_extra'] or origin_tls | bool) else '80' }}"
     proto: tcp
     src: '{{ item }}'
     comment: 'Cloudflare to nginx'
@@ -103,7 +181,7 @@
     value: '{{ ansible_host }}'
     api_token: '{{ cloudflare_api_key }}'
     proxied: true
-  register: record
+  no_log: true
 
 - name: Create api endpoint
   cloudflare_dns:
@@ -113,7 +191,7 @@
     value: '{{ ansible_host }}'
     api_token: '{{ cloudflare_api_key }}'
     proxied: true
-  register: record
+  no_log: true
 
 - name: Create grpc endpoint
   cloudflare_dns:
@@ -123,4 +201,4 @@
     value: '{{ ansible_host }}'
     api_token: '{{ cloudflare_api_key }}'
     proxied: false
-  register: record
+  no_log: true
