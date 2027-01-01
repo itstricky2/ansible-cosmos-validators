@@ -4,9 +4,12 @@ After=network.target
 
 [Service]
 Type=simple
-User={{ ansible_user }}
+User={{ node_user }}
+NoNewPrivileges=true
+ProtectSystem=full
+PrivateTmp=true
 WorkingDirectory={{ user_dir }}
-ExecStart={{ user_dir }}/go/bin/horcrux start
+ExecStart={{ user_dir }}/go/bin/horcrux start --home {{ user_dir }}/.horcrux
 Restart=on-failure
 RestartSec=3
 LimitNOFILE=4096

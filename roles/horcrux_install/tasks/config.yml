@@ -1,0 +1,92 @@
+---
+- name: Read the existing config without touching key files
+  slurp:
+    src: '{{ user_dir }}/.horcrux/config.yaml'
+  register: existing_config
+  when: horcrux_files.results[0].stat.exists
+  no_log: true
+
+- name: Keep existing sentries when regenerating configuration
+  set_fact:
+    saved_config: "{{ (existing_config.content | b64decode | from_yaml) if existing_config.content is defined else {} }}"
+  no_log: true
+
+- name: Merge existing and requested sentry addresses
+  set_fact:
+    chain_endpoints: >-
+      {{ ((saved_config.chainNodes | default([], true) | map(attribute='privValAddr') | list)
+          + (nodes | default([]))) | unique | list }}
+
+- name: Reject a disconnected signer or an invalid sentry address
+  assert:
+    that:
+      - not (has_signer_keys | bool) or chain_endpoints | length > 0
+      - not (has_signer_keys | bool) or horcrux_reset_config | bool or not horcrux_files.results[0].stat.exists or saved_config.chainNodes | default([], true) | length > 0
+      - chain_endpoints | reject('match', '^tcp://[^ /:]+:[0-9]{1,5}$') | list | length == 0
+      - chain_endpoints | map('urlsplit', 'port') | map('int') | select('gt', 0) | list | length == chain_endpoints | length
+      - chain_endpoints | reject('search', '://0[.]0[.]0[.]0:') | list | length == chain_endpoints | length
+
+- name: Initialize or explicitly rebuild a complete Horcrux configuration
+  when: horcrux_reset_config | bool or not horcrux_files.results[0].stat.exists
+  block:
+    - name: Prepare a temporary Horcrux home
+      tempfile:
+        state: directory
+      register: staged_horcrux
+
+    - name: Use Horcrux to validate the new config before installation
+      command: >-
+        {{ user_dir | quote }}/go/bin/horcrux config init --home {{ staged_horcrux.path | quote }}
+        {% for host in horcrux_cosigners %}
+        --cosigner {{ ('tcp://' ~ hostvars[host].ansible_host ~ ':' ~ horcrux_cosigner_port) | quote }}
+        {% endfor %}
+        {% for endpoint in chain_endpoints %}
+        --node {{ endpoint | quote }}
+        {% endfor %}
+        --threshold {{ horcrux_threshold | int }} --grpc-timeout 1000ms --raft-timeout 1000ms
+
+    - name: Create the persistent state directory for new signers
+      file:
+        path: '{{ user_dir }}/.horcrux/state'
+        state: directory
+        mode: '0700'
+
+    - name: Read the newly validated configuration
+      slurp:
+        src: '{{ staged_horcrux.path }}/config.yaml'
+      register: staged_config
+      no_log: true
+
+    - name: Verify the staged peer set and sentries
+      assert:
+        that:
+          - candidate.thresholdMode.threshold | int == horcrux_threshold | int
+          - candidate.signMode == 'threshold'
+          - candidate.thresholdMode.cosigners | length == horcrux_cosigners | length
+          - candidate.thresholdMode.cosigners | map(attribute='shardID') | list == range(1, horcrux_cosigners | length + 1) | list
+          - >-
+            candidate.thresholdMode.cosigners | map(attribute='p2pAddr') | map('urlsplit', 'hostname') | list ==
+            horcrux_cosigners | map('extract', hostvars, 'ansible_host') | list
+          - >-
+            candidate.thresholdMode.cosigners | map(attribute='p2pAddr') | map('urlsplit', 'port') | unique | list ==
+            [horcrux_cosigner_port | int]
+          - candidate.chainNodes | default([], true) | map(attribute='privValAddr') | list == chain_endpoints
+      vars:
+        candidate: "{{ staged_config.content | b64decode | from_yaml }}"
+
+    - name: Install validated config atomically and preserve custom key and metrics settings
+      copy:
+        content: "{{ saved_config | combine(staged_config.content | b64decode | from_yaml) | combine(preserved) | to_nice_yaml }}"
+        dest: '{{ user_dir }}/.horcrux/config.yaml'
+        backup: true
+        mode: '0600'
+      vars:
+        preserved: "{{ saved_config | dict2items | selectattr('key', 'in', ['keyDir', 'debugAddr', 'grpcAddr', 'maxReadSize']) | items2dict }}"
+      no_log: true
+      diff: false
+  always:
+    - name: Remove only the temporary config home
+      file:
+        path: '{{ staged_horcrux.path }}'
+        state: absent
+      when: staged_horcrux.path is defined

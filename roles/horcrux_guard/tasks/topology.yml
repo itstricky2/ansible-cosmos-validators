@@ -1,0 +1,11 @@
+---
+- name: Require one unambiguous cluster in shard order and a spare signer
+  assert:
+    that:
+      - horcrux_cosigners is not string
+      - inventory_hostname in horcrux_cosigners
+      - horcrux_cosigners | length == horcrux_cosigners | unique | length
+      - horcrux_cosigners | map('extract', hostvars, 'ansible_host') | unique | length == horcrux_cosigners | length
+      - horcrux_threshold | int > (horcrux_cosigners | length // 2)
+      - horcrux_threshold | int < horcrux_cosigners | length
+    fail_msg: 'Set horcrux_cosigners in shard order and verify unique hosts, peer addresses and the signing threshold.'

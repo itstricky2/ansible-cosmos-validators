@@ -2,6 +2,10 @@
 - name: Update priv_validator_laddr
   hosts: '{{ target }}'
   gather_facts: false
+  become: true
+  become_user: "{{ node_user }}"
+  serial: 1
+  any_errors_fatal: true
   vars_files:
     - '{{ var_file }}'
   roles:

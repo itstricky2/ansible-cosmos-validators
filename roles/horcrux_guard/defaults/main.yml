@@ -1,0 +1,5 @@
+---
+# Never infer the signer set from an arbitrary patch target, e.g. "all".
+horcrux_groups: "{{ group_names | select('match', '^horcrux') | list }}"
+horcrux_cosigners: "{{ groups[horcrux_groups[0]] if horcrux_groups | length == 1 else [] }}"
+horcrux_threshold: 2

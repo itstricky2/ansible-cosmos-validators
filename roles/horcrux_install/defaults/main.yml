@@ -1,9 +1,3 @@
 ---
-# Inventory names of every cosigner in this cluster, in shard order. Uses the target group, or this host's
-# horcrux group when the target is a single host.
-horcrux_cosigners: >-
-  {{ groups[target] if target in groups
-     else groups[group_names | select('search', '^horcrux') | first] }}
-horcrux_threshold: 2
-# "horcrux config init" replaces the whole config, including chainNodes. An existing config is kept unless true.
 horcrux_reset_config: false
+horcrux_bootstrap: false

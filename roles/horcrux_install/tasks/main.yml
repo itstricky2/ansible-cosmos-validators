@@ -1,6 +1,7 @@
 ---
+- import_tasks: ../../horcrux_guard/tasks/inspect.yml
+
 - name: Install from source
-  become: false
   block:
     - name: Clone horcrux repo
       git:
@@ -23,6 +24,7 @@
 
 - name: copy service
   become: true
+  become_user: root
   template:
     src: 'horcurx.service.j2'
     dest: '/etc/systemd/system/horcrux.service'
@@ -30,28 +32,11 @@
     group: root
     mode: '0644'
 
-- name: Look for an existing config and keys
-  stat:
-    path: '{{ user_dir }}/.horcrux/{{ item }}'
-  loop:
-    - config.yaml
-    - ecies_keys.json
-    - rsa_keys.json
-  loop_control:
-    label: '{{ item }}'
-  register: horcrux_files
-
-- name: Initialize config
-  command: >-
-    {{ user_dir }}/go/bin/horcrux config init -o
-    {% for host in horcrux_cosigners %}
-    --cosigner "tcp://{{ hostvars[host].ansible_host }}:{{ horcrux_cosigner_port }}"
-    {% endfor %}
-    --threshold {{ horcrux_threshold }} --grpc-timeout 1000ms --raft-timeout 1000ms
-  when: horcrux_reset_config | bool or not horcrux_files.results[0].stat.exists
+- import_tasks: config.yml
 
 - name: Open cosigner ports
   become: true
+  become_user: root
   ufw:
     rule: allow
     port: '{{ horcrux_cosigner_port }}'
@@ -63,6 +48,7 @@
 
 - name: Open prometheus horcrux port
   become: true
+  become_user: root
   ufw:
     rule: allow
     port: '6001'
@@ -73,6 +59,7 @@
 
 - name: Remove the old rule that opened the horcrux port to everyone
   become: true
+  become_user: root
   ufw:
     rule: allow
     port: '6001'
@@ -84,30 +71,22 @@
   block:
     - name: Restart horcrux
       become: true
+      become_user: root
       systemd:
         name: horcrux
         state: restarted
         daemon_reload: true
         enabled: true
 
-    - name: Wait for the cosigner port
-      wait_for:
-        host: '{{ ansible_host }}'
-        port: '{{ horcrux_cosigner_port }}'
-        timeout: 60
-
-    - name: Let the signer rejoin the cluster
-      pause:
-        seconds: '{{ horcrux_settle_seconds | default(15) }}'
-
-    - name: Check that horcrux stayed up
-      command: systemctl is-active horcrux
-      changed_when: false
+    - name: Verify cluster membership and sentry connections before the next host
+      include_role:
+        name: horcrux_guard
+      when: not (horcrux_bootstrap | bool)
 
 - name: Print keys message
   debug:
     msg: >-
       horcrux was not started because this host has no keys yet. Create them by hand with
       "horcrux create-ecies-shards --shards {{ horcrux_cosigners | length }}", copy one to each cosigner, then run
-      this playbook again.
+      this playbook with horcrux_bootstrap=true for the initial start only.
   when: not (horcrux_files.results[1].stat.exists or horcrux_files.results[2].stat.exists)

@@ -1,0 +1,52 @@
+---
+- import_tasks: topology.yml
+
+- name: Verify service, configured peer set and live sentry connections on every signer
+  script:
+    cmd: >-
+      check.py {{ hostvars[signer].user_dir | quote }} {{ horcrux_threshold | int }}
+      {{ horcrux_cosigners | map('extract', hostvars, 'ansible_host') | map('quote') | join(' ') }}
+      {{ horcrux_cosigner_port | int }}
+    executable: /usr/bin/python3
+  become: true
+  become_user: root
+  delegate_to: '{{ signer }}'
+  loop: '{{ horcrux_cosigners }}'
+  loop_control:
+    loop_var: signer
+  changed_when: false
+  register: peer_ready
+  retries: "{{ horcrux_ready_retries | default(12) }}"
+  delay: 5
+  until: peer_ready.rc | default(1) == 0
+
+- name: Require a live Raft leader on every cosigner
+  command:
+    argv:
+      - '{{ hostvars[signer].user_dir }}/go/bin/horcrux'
+      - leader
+      - --home
+      - '{{ hostvars[signer].user_dir }}/.horcrux'
+  become: true
+  become_user: "{{ hostvars[signer].node_user | default('cosmos') }}"
+  delegate_to: '{{ signer }}'
+  loop: '{{ horcrux_cosigners }}'
+  loop_control:
+    loop_var: signer
+  register: leaders
+  changed_when: false
+  retries: 3
+  delay: 3
+  until: >-
+    leaders.rc | default(1) == 0 and
+    leaders.stdout | default('') is search('Current leader: [1-9][0-9]*$')
+
+- name: Require all cosigners to agree on an existing leader
+  assert:
+    that:
+      - leader_ids | length == 1
+      - leader_ids[0] | int > 0
+      - leader_ids[0] | int <= horcrux_cosigners | length
+    fail_msg: 'Cosigners do not agree on the Raft leader. Stop this rollout.'
+  vars:
+    leader_ids: "{{ leaders.results | map(attribute='stdout') | map('regex_replace', '(?s)^.*Current leader: ', '') | unique | list }}"
