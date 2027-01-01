@@ -29,7 +29,7 @@ def tree_size(root):
     return total
 
 
-def read_archive(archive, destination=None, wasm_only=False):
+def read_archive(archive, destination=None, wasm_only=False, space_at=None):
     """Validate while decompressing. Only ever create files in a fresh private stage."""
     roots = {"wasm"} if wasm_only else {"data", "wasm"}
     with Path(archive).open("rb") as source:
@@ -37,7 +37,9 @@ def read_archive(archive, destination=None, wasm_only=False):
             raise ValueError("Expected an LZ4 frame")
     database = False
     locations = set()
-    seen = set()
+    seen = {}
+    required_dirs = set()
+    unpacked_bytes = 0
     with subprocess.Popen(["lz4", "-dc", str(archive)], stdout=subprocess.PIPE) as decoder:
         with decoder.stdout, tarfile.open(fileobj=decoder.stdout, mode="r|") as stream:
             for entry in stream:
@@ -50,12 +52,19 @@ def read_archive(archive, destination=None, wasm_only=False):
                         or name.name in {"priv_validator_key.json", "node_key.json"}
                         or entry.size < 0):
                     raise ValueError("Invalid snapshot path, duplicate or non-regular entry")
-                seen.add(name)
+                # Validation before a reset must reject layouts that would only
+                # fail during extraction, after the old node had been deleted.
+                if ((entry.isfile() and name in required_dirs)
+                        or any(seen.get(parent) is False for parent in name.parents)):
+                    raise ValueError("Conflicting file and directory in snapshot")
+                seen[name] = entry.isdir()
+                required_dirs.update(name.parents)
                 if name.parts[:2] == ("data", "priv_validator_state.json"):
                     if len(name.parts) != 2 or not entry.isfile():
                         raise ValueError("Invalid signing state path")
                     continue
                 if entry.isfile() and entry.size:
+                    unpacked_bytes += entry.size
                     if len(name.parts) >= 2 and name.parts[0] == "data" and name.parts[1] == "application.db":
                         database = True
                     if name.parts[0] == "wasm" and len(name.parts) > 1 and name.parts[1] != "cache":
@@ -83,6 +92,8 @@ def read_archive(archive, destination=None, wasm_only=False):
             raise ValueError("Snapshot decompression failed")
     if not (locations if wasm_only else database):
         raise ValueError("Missing expected snapshot contents")
+    if space_at is not None:
+        space(space_at, unpacked_bytes)
     return locations
 
 
@@ -193,4 +204,6 @@ if __name__ == "__main__":
     else:
         # Run on the target before an explicit bootstrap reset can delete anything.
         archive, directory, wasm = sys.argv[1:]
-        validate_wasm(Path(directory), wasm, read_archive(archive))
+        home = Path(directory)
+        locations = read_archive(archive, space_at=home if home.exists() else home.parent)
+        validate_wasm(home, wasm, locations)

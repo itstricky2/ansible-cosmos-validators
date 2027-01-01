@@ -64,7 +64,9 @@ Profiles with unavailable or incompatible snapshots set `bootstrap_snapshot_requ
 Provide a trusted HTTPS `snapshot_url` for the exact chain and release. Pin a fixed object
 with `snapshot_checksum` in `sha256:<digest>` format when possible. A rolling URL may
 change between requests. The play downloads once outside the node directory and validates
-the full archive before an explicit reset. Archive layout cannot establish the network,
+the full archive before an explicit reset. The free space check counts unpacked file
+sizes plus a 128 MiB reserve without assuming that deleting the old data will free space.
+Allow extra room for filesystem overhead. Archive layout cannot establish the network,
 height or application compatibility. If the release supports a full sync from genesis,
 explicitly set `bootstrap_from_genesis=true` instead. Never use that option to skip a
 required chain migration. Keep expiring URLs and credentials out of tracked files and

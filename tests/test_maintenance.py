@@ -408,6 +408,21 @@ class ArchiveTests(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, "prune and db-info"):
                     archives.require_snapshot_pruner("fixture")
 
+    def test_reset_preflight_rejects_conflicting_paths_in_either_order(self):
+        files = [("data/application.db/level", b"file"), ("data/application.db/level/file", b"db")]
+        for members in (files, files[::-1]):
+            self.prepare(members)
+            with self.subTest(paths=members), self.assertRaisesRegex(ValueError, "Conflicting"):
+                archives.read_archive(self.archive)
+
+    def test_reset_preflight_checks_total_unpacked_size_before_removal(self):
+        self.prepare([("data/application.db/db", b"abc"), ("data/state.db/db", b"def")])
+        # Either file would fit alone. The full snapshot does not.
+        with patch.object(shutil, "disk_usage", return_value=Mock(free=128 * 1024 * 1024 + 5)):
+            with self.assertRaisesRegex(OSError, "Insufficient staging space"):
+                archives.read_archive(self.archive, space_at=self.root)
+        self.assertFalse(any(self.stage.iterdir()))
+
     def test_malformed_tar_inside_valid_lz4(self):
         self.prepare([("data/application.db/file", b"test")], tail=1024)
         with self.assertRaises((ValueError, tarfile.TarError)):
