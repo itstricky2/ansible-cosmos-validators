@@ -37,6 +37,10 @@ fleet dry run, then start with a single canary.
   Run `systemctl daemon-reload` after edits. The checks require the explicit paths in
   these templates and reject external environment files or unset overrides on the
   validator and signer units. They also check the running process owner when present.
+  Reset and removal require a managed unit under /etc/systemd/system. Both disable
+  and stop the unit and verify it is inactive with no main PID before copying state.
+  A failed reset can leave the service disabled. Reconcile the stored state and
+  inspect the unit before any manual restart or re-enablement.
   Keep the existing validator database and keys together. Never use `reset_node` to
   move accounts. If a prior checkpoint exists, reconcile changes to signer file
   identity offline before installing the new jobs.

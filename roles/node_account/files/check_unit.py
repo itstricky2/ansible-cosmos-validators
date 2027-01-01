@@ -17,16 +17,21 @@ def check_unit(unit, user, directory, daemon, operation="existing"):
     for path in (home, home / "config", home / "data"):
         if path.is_symlink() or (path.exists() and (not path.is_dir() or path.stat().st_uid != account.pw_uid)):
             raise SystemExit("Reconcile node directory ownership and links offline.")
-    properties = ("LoadState,NeedDaemonReload,User,Group,MainPID,ExecStart,"
+    properties = ("LoadState,FragmentPath,NeedDaemonReload,User,Group,MainPID,ExecStart,"
                   "Environment,EnvironmentFiles,UnsetEnvironment")
     # Unit arguments and environment can contain credentials. Never echo the response.
     result = subprocess.run(["systemctl", "show", unit, "--all", "--property=" + properties],
                             capture_output=True, text=True, timeout=15)
     fields = dict(line.split("=", 1) for line in result.stdout.splitlines() if "=" in line)
-    if fields.get("LoadState") == "not-found" and operation == "install":
-        return
+    fragment = Path(f"/etc/systemd/system/{unit}.service")
+    if (fields.get("LoadState") == "not-found" and operation == "install"
+            and result.returncode in (0, 4) and not os.path.lexists(fragment)):
+        return "not-found"
     if result.returncode or fields.get("LoadState") != "loaded" or fields.get("NeedDaemonReload") != "no":
         raise SystemExit("Load the expected systemd unit and run daemon-reload before maintenance.")
+    if (unit != "horcrux" and operation in ("install", "remove")
+            and (fields.get("FragmentPath") != str(fragment) or fragment.is_symlink())):
+        raise SystemExit("Migrate the loaded unit to the managed systemd path before reset or removal.")
     if fields.get("User") != user or fields.get("Group", "") not in ("", user):
         raise SystemExit("Never replace a service under the wrong identity. Migrate the unit offline first.")
     pid = int(fields["MainPID"])
@@ -47,7 +52,8 @@ def check_unit(unit, user, directory, daemon, operation="existing"):
             or fields.get("EnvironmentFiles") or fields.get("UnsetEnvironment")
             or (not signer and (env.get("DAEMON_HOME") != directory or env.get("DAEMON_NAME") != daemon))):
         raise SystemExit("Verify the unit paths, --home and daemon environment before continuing.")
+    return "loaded"
 
 
 if __name__ == "__main__":
-    check_unit(*sys.argv[1:])
+    print(check_unit(*sys.argv[1:]))

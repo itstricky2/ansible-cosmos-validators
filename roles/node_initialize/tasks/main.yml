@@ -1,19 +1,12 @@
 - name: Refuse to overwrite an existing node
   import_tasks: guard.yml
 
-- name: Look for a running service
-  stat:
-    path: '/etc/systemd/system/{{ cosmovisor_service_name }}.service'
-  register: existing_service
-
-# Stop first, so the signing state cannot change after it is copied.
-- name: Stop the service before a reset
-  become: true
-  become_user: root
-  systemd:
-    name: '{{ cosmovisor_service_name }}'
-    state: stopped
-  when: existing_service.stat.exists
+- name: Recheck the current service immediately before reset
+  include_role:
+    name: node_account
+    tasks_from: stop.yml
+  vars:
+    removing_unit: false
 
 - name: Keep the old keys
   import_tasks: backup_keys.yml

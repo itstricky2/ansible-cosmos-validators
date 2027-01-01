@@ -70,12 +70,26 @@ case "$*" in
     esac
     exe=$base/go/bin/$program
     echo "LoadState=loaded"
+    if [ -f /tmp/fixture/vendor ]; then
+      echo "FragmentPath=/usr/lib/systemd/system/$2.service"
+    else
+      echo "FragmentPath=/etc/systemd/system/$2.service"
+    fi
     echo "User=$owner"
     echo "Group="
     echo "MainPID=0"
     echo "NeedDaemonReload=no"
     echo "Environment=DO_NOT_LOG_THIS_MARKER=synthetic DAEMON_HOME=$base/.gaia DAEMON_NAME=gaiad"
     echo "ExecStart={ path=$exe ; argv[]=$exe $args ; ignore_errors=no ; }"
+    ;;
+  *ActiveState,MainPID*)
+    if [ -f /tmp/fixture/still-running ]; then
+      echo "ActiveState=active"
+      echo "MainPID=42"
+    else
+      echo "ActiveState=inactive"
+      echo "MainPID=0"
+    fi
     ;;
   *MainPID*) cat /tmp/fixture/pid ;;
   *LoadState,User,*)
@@ -478,9 +492,15 @@ esac
         if len(paths) == 1:
             play("main", options, error="Missing outside wasm")
             assert sentinel.read_text() == "original" and not events()
+    approved = "sha256:" + hashlib.sha256((FIX / "binary").read_bytes()).hexdigest()
+    put(FIX / "still-running", "")
+    play("main", measured + f" binary_checksum={approved} verified_binary_checksum={approved}",
+         error="Confirm the daemon stopped")
+    assert events() == ["alpha stopped"] and sentinel.read_text() == "original"
+    assert not list(home.glob(".snapshot-*"))
+    (FIX / "still-running").unlink()
     put(FIX / "uninstalled", "")
     before = (FIX / "downloads").read_text().splitlines()
-    approved = "sha256:" + hashlib.sha256((FIX / "binary").read_bytes()).hexdigest()
     play("main", measured + f" binary_checksum={approved} verified_binary_checksum={approved}"
          + " snapshot_checksum=sha256:" + hashlib.sha256(snapshot).hexdigest())
     assert not (home / "unchecked-daemon").exists()
@@ -515,6 +535,11 @@ def migration():
     put(FIX / "old-home", "")
     play("main", "target=alpha", error="unit paths")
     (FIX / "old-home").unlink()
+    put(FIX / "vendor", "")
+    play("main", "target=alpha reset_node=true", error="managed systemd path")
+    play("support_remove_node", "target=alpha", error="managed systemd path")
+    (FIX / "vendor").unlink()
+    assert not events()
     for name in ("snapshot", "resync"):
         job = f"#Ansible: cosmos {name}\n0 6 * * * true\n"
         subprocess.run(["crontab", "-u", "fixtureadmin", "-"], input=job, text=True, check=True)
@@ -524,6 +549,13 @@ def migration():
     play("main", "target=alpha", error="dedicated runtime account")
     assert not events()
     assert not Path("/var/spool/cron/crontabs/cosmos").exists()
+    subprocess.run(["usermod", "-s", "/usr/sbin/nologin", "cosmos"], check=True)
+    put(FIX / "still-running", "")
+    play("support_remove_node", "target=alpha", error="Confirm the daemon stopped")
+    assert events() == ["alpha stopped"] and (base / ".gaia/config/config.toml").is_file()
+    (FIX / "still-running").unlink()
+    play("support_remove_node", "target=alpha")
+    assert events() == ["alpha stopped", "alpha stopped"] and not (base / ".gaia").exists()
 
 
 def origin():

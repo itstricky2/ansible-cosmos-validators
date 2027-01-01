@@ -1,0 +1,32 @@
+---
+# Use the loaded systemd unit, even if no unit file is visible from the service home.
+- import_tasks: check.yml
+  vars:
+    managed_unit: '{{ cosmovisor_service_name }}'
+    allow_new_unit: '{{ not (removing_unit | bool) }}'
+
+- name: Require an unambiguous service state before changing the database
+  assert:
+    that: >-
+      checked_service.stdout | trim == 'loaded' or
+      (not (removing_unit | bool) and checked_service.stdout | trim == 'not-found')
+
+- name: Take the existing writer offline before copying state or deleting data
+  become: true
+  become_user: root
+  when: checked_service.stdout | trim == 'loaded'
+  block:
+    - name: Stop the node and prevent startup during an incomplete reset
+      systemd:
+        name: '{{ cosmovisor_service_name }}'
+        state: stopped
+        enabled: false
+
+    - name: Confirm the daemon stopped before touching node data
+      command:
+        argv: [systemctl, show, '{{ cosmovisor_service_name }}', '--property=ActiveState,MainPID']
+      register: stopped_unit
+      changed_when: false
+      failed_when: >-
+        stopped_unit.rc != 0 or 'ActiveState=inactive' not in stopped_unit.stdout_lines or
+        'MainPID=0' not in stopped_unit.stdout_lines
