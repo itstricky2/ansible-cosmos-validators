@@ -63,14 +63,23 @@ def read_archive(archive, destination=None, wasm_only=False, space_at=None):
                     if len(name.parts) != 2 or not entry.isfile():
                         raise ValueError("Invalid signing state path")
                     continue
+                # WasmVM owns this process lock. Never import it or count it
+                # as evidence that an archive includes contract bytecode.
+                wasm_path = ()
+                if name.parts[0] == "wasm":
+                    wasm_path = name.parts[1:]
+                elif name.parts[:2] == ("data", "wasm"):
+                    wasm_path = name.parts[2:]
+                if wasm_path[:1] == ("exclusive.lock",):
+                    if len(wasm_path) != 1 or not entry.isfile():
+                        raise ValueError("Invalid WasmVM lock path")
+                    continue
                 if entry.isfile() and entry.size:
                     unpacked_bytes += entry.size
                     if len(name.parts) >= 2 and name.parts[0] == "data" and name.parts[1] == "application.db":
                         database = True
-                    if name.parts[0] == "wasm" and len(name.parts) > 1 and name.parts[1] != "cache":
-                        locations.add("outside")
-                    if name.parts[:2] == ("data", "wasm") and len(name.parts) > 2 and name.parts[2] != "cache":
-                        locations.add("inside")
+                    if wasm_path and wasm_path[0] != "cache":
+                        locations.add("outside" if name.parts[0] == "wasm" else "inside")
                 if destination is None:
                     continue
                 target = destination / name
@@ -97,13 +106,32 @@ def read_archive(archive, destination=None, wasm_only=False, space_at=None):
     return locations
 
 
+def has_wasm_state(root):
+    """WasmVM creates a lock, cache and empty state/wasm even without contracts."""
+    pending = [root] if root.exists() else []
+    while pending:
+        for entry in pending.pop().iterdir():
+            if entry.is_symlink():
+                raise ValueError("Unexpected wasm link")
+            if entry == root / "exclusive.lock" and entry.is_file():
+                continue
+            if entry == root / "cache" and entry.is_dir():
+                continue
+            if entry in (root / "state", root / "state/wasm") and entry.is_dir():
+                pending.append(entry)
+                continue
+            # Treat every other file or layout conservatively.
+            return True
+    return False
+
+
 def validate_wasm(home, location, available):
     if location not in ("", "inside", "outside"):
         raise ValueError("Unknown wasm layout")
     for name, path in (("inside", home / "data/wasm"), ("outside", home / "wasm")):
         if path.is_symlink():
             raise ValueError("Unexpected wasm link")
-        if name not in available and (location == name or (path.exists() and any(path.iterdir()))):
+        if name not in available and (location == name or has_wasm_state(path)):
             raise ValueError(f"Missing {name} wasm data. Refusing to discard contract state.")
 
 
@@ -136,7 +164,8 @@ def compress(folder, paths, target):
     with target.open("xb") as output:
         cmd = ["tar", "-C", str(folder), "--exclude=data/priv_validator_state.json",
                "--exclude=priv_validator_key.json", "--exclude=node_key.json",
-               "--exclude=*/wasm/cache", "--exclude=wasm/cache", "-cf", "-", *paths]
+               "--anchored", "--exclude=wasm/exclusive.lock", "--exclude=data/wasm/exclusive.lock",
+           "--no-anchored", "--exclude=*/wasm/cache", "--exclude=wasm/cache", "-cf", "-", *paths]
         with subprocess.Popen(cmd, stdout=subprocess.PIPE) as tar:
             try:
                 subprocess.run(["lz4", "-c"], stdin=tar.stdout, stdout=output, check=True)

@@ -139,8 +139,13 @@ The play does not provision that infrastructure.
   requires a separate HTTPS `genesis_endpoint`, AWS CLI and `snapshot_profile`.
 * `support_sync_snapshot.yml` stages an LZ4 tar with nonempty `data/application.db`.
   Set `wasm: inside` for `data/wasm` or `wasm: outside` for `wasm` beside `data`.
-  The local signing record takes precedence. Empty or cache-only Wasm cannot replace
-  contract data. The publisher verifies versioned objects before updating aliases and
+  The local signing record takes precedence. WasmVM creates a [process lock](https://github.com/CosmWasm/wasmvm/blob/v2.3.7/internal/api/lib.go#L53-L65)
+  and [runtime directories](https://github.com/CosmWasm/cosmwasm/blob/v2.3.7/packages/vm/src/cache.rs#L151-L159)
+  even on a node with no stored contracts. A lock, cache or empty directory cannot
+  satisfy a profile that requires Wasm. The restore checks for local contract files
+  before and after stopping the daemon. If new state appears during shutdown and
+  the archive lacks it, keep the node stopped and reconcile the state offline.
+  The publisher verifies versioned objects before updating aliases and
   writes the full archive SHA-256 in `metadata.txt` last. Use the versioned filename
   with its digest. Monitor failed jobs and set a storage retention policy.
 * Pruning or height validation failures leave the startup guard in place. If only

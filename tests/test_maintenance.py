@@ -309,6 +309,53 @@ class MaintenanceTests(unittest.TestCase):
         self.assertEqual((self.node.data / "wasm/code").read_text(), "preserve")
         self.assertNotIn("stop", self.events)
 
+    def test_gaia_runtime_files_do_not_require_an_external_wasm_snapshot(self):
+        home = self.node.home
+        wasm = home / "wasm"
+        (wasm / "state/wasm").mkdir(parents=True)
+        (wasm / "cache/modules").mkdir(parents=True)
+        (wasm / "cache/modules/compiled").write_bytes(b"cache")
+        lock = wasm / "exclusive.lock"
+        lock.write_text("running vm")
+        inode = lock.stat().st_ino
+        source = home / "input"
+        (source / "data").mkdir(parents=True)
+        (source / "data/application.db").write_text("restored")
+        (source / "wasm/cache").mkdir(parents=True)
+        (source / "wasm/exclusive.lock").write_text("other vm")
+        archive = home / "download.tar.lz4"
+        archives.compress(source, ["data", "wasm"], archive)
+        raw = subprocess.check_output(["lz4", "-dc", str(archive)])
+        with tarfile.open(fileobj=io.BytesIO(raw)) as stream:
+            self.assertNotIn("wasm/exclusive.lock", stream.getnames())
+        self.job("restore", archive=archive)
+        self.assertEqual((self.node.data / "application.db").read_text(), "restored")
+        self.assertEqual(lock.stat().st_ino, inode)
+        self.assertEqual(lock.read_text(), "running vm")
+        self.assertIn("start", self.events)
+
+    def test_contract_written_during_shutdown_is_not_overwritten(self):
+        source = self.node.home / "input"
+        (source / "data").mkdir(parents=True)
+        (source / "data/application.db").write_text("restored")
+        archive = self.node.home / "download.tar.lz4"
+        archives.compress(source, ["data"], archive)
+        code = self.node.data / "wasm/state/wasm/contract.wasm"
+        stop = self.node.stop
+
+        def finish_write():
+            code.parent.mkdir(parents=True)
+            code.write_bytes(b"contract")
+            stop()
+
+        self.node.stop = finish_write
+        with self.assertRaisesRegex(ValueError, "inside wasm"):
+            self.job("restore", archive=archive)
+        self.assertEqual(code.read_bytes(), b"contract")
+        self.assertEqual((self.node.data / "application.db").read_text(), "old")
+        self.assertTrue(self.node.block.exists())
+        self.assertNotIn("start", self.events)
+
     def test_update_checkpoint_after_failed_trial_start(self):
         def advance():
             self.state.write_text(json.dumps(signing(12346)))
@@ -428,6 +475,36 @@ class ArchiveTests(unittest.TestCase):
         with self.assertRaises((ValueError, tarfile.TarError)):
             archives.read_archive(self.archive)
 
+    def test_runtime_lock_is_neither_contract_data_nor_an_input_to_restore(self):
+        for name, location in (("wasm", "outside"), ("data/wasm", "inside")):
+            with self.subTest(location=location):
+                stage = self.stage / location
+                stage.mkdir()
+                self.prepare([("data/application.db/db", b"db"), (name + "/exclusive.lock", b"lock"),
+                              (name + "/cache/modules/compiled", b"cache")])
+                available = archives.read_archive(self.archive, stage)
+                self.assertFalse((stage / name / "exclusive.lock").exists())
+                self.assertNotIn(location, available)
+                with self.assertRaisesRegex(ValueError, "Missing " + location):
+                    archives.validate_wasm(stage, location, available)
+
+    def test_unconfigured_wasm_still_protects_state_and_unfamiliar_paths(self):
+        for name, location in (("wasm", "outside"), ("data/wasm", "inside")):
+            root = self.stage / name
+            (root / "state/wasm").mkdir(parents=True)
+            (root / "exclusive.lock").write_bytes(b"lock")
+            for rel in ("state/wasm/contract.wasm", "state/code", "code", "custom"):
+                with self.subTest(location=location, path=rel):
+                    item = root / rel
+                    item.write_bytes(b"contract")
+                    with self.assertRaisesRegex(ValueError, "Missing " + location):
+                        archives.validate_wasm(self.stage, "", set())
+                    item.unlink()
+            (root / "cache").symlink_to(self.root)
+            with self.assertRaises(ValueError):
+                archives.validate_wasm(self.stage, "", set())
+            (root / "cache").unlink()
+
     def test_uncompressed_tar_and_empty_contract_directories_are_rejected(self):
         self.prepare([("data/application.db/db", b"db"), ("wasm/cache/tmp", b"cache")])
         with self.assertRaisesRegex(ValueError, "outside wasm"):
@@ -454,6 +531,8 @@ class ArchiveTests(unittest.TestCase):
                         [("data/file", None)], [("/data/file", b"test")],
                         [("data/application.db/file", b"db")] * 2,
                         [("data/application.db/file", b"")],
+                        [("data/application.db/db", b"db"), ("wasm/exclusive.lock/nested", b"file")],
+                        [("data/application.db/db", b"db"), ("data/wasm/exclusive.lock/nested", b"file")],
                         [("data/application.db/db", b"db"), ("wasm", b"file")],
                         [("data/application.db/db", b"db"), ("data/wasm", b"file")]):
             with self.subTest(members=members), self.assertRaises(ValueError):

@@ -193,12 +193,16 @@ class Node:
             raise ValueError("Missing backup directory")
         return directory
 
-    def activate(self, stage, new_config, restore=None, swap_wasm=False, keep_wasm=False):
+    def activate(self, stage, new_config, restore=None, archive_wasm=None, keep_wasm=False):
         """Rename, never reset live data. Leave a durable guard across the entire swap."""
         state_sync.tomllib.loads(new_config)
         old = self.backup_path(self.last) if self.last.exists() else None
         self.stop()
         state = self.check_state(restore)
+        if archive_wasm is not None:
+            # A live daemon can add its first contract while staging or stopping.
+            archives.validate_wasm(self.home, self.cfg["wasm"], archive_wasm)
+        swap_wasm = (restore / "swap-wasm").exists() if restore else "outside" in (archive_wasm or ())
         if keep_wasm and (self.data / "wasm").exists():
             shutil.copytree(self.data / "wasm", stage / "data/wasm")
         backup = Path(tempfile.mkdtemp(dir=self.ops, prefix="backup-"))
@@ -248,7 +252,7 @@ class Node:
         shutil.copytree(source / "data", stage / "data")
         if (source / "wasm").exists():
             shutil.copytree(source / "wasm", stage / "wasm")
-        self.activate(stage, text, restore=source, swap_wasm=(source / "swap-wasm").exists())
+        self.activate(stage, text, restore=source)
 
     def run(self, args):
         action = args.action
@@ -300,7 +304,7 @@ class Node:
                 elif action == "restore":
                     locations = archives.read_archive(args.archive, stage)
                     archives.validate_wasm(self.home, self.cfg["wasm"], locations)
-                    self.activate(stage, self.config.read_text(), swap_wasm=(stage / "wasm").exists())
+                    self.activate(stage, self.config.read_text(), archive_wasm=locations)
                 else:
                     servers = read_json(HERE / "rpc.json")
                     text = state_sync.candidate(self.config.read_text(), servers, self.cfg["chain_id"])
