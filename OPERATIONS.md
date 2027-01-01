@@ -25,24 +25,65 @@ fleet dry run, then start with a single canary.
    those scripts. Confirm ownership of the new unit and successful block progress before
    proceeding to the next host.
 
+### What the migration checks cover
+
+* Set `user_dir` to the account's exact passwd home. Use a real directory owned by
+  `node_user` and its matching group, mode `0700`, with a non-login shell. Setup
+  refuses to convert existing login accounts or take over an unrelated home. Check
+  for privileged groups and review the full sudo policy. The play tests for permission
+  to run a root shell. It cannot identify every equivalent grant.
+* Update the existing service in place while it is stopped. Compare `User`, `Group`,
+  `ExecStart`, `--home`, `DAEMON_HOME` and `DAEMON_NAME` with the unit templates.
+  Run `systemctl daemon-reload` after edits. The checks require the explicit paths in
+  these templates and reject external environment files or unset overrides on the
+  validator and signer units. They also check the running process owner when present.
+  Keep the existing validator database and keys together. Never use `reset_node` to
+  move accounts. If a prior checkpoint exists, reconcile changes to signer file
+  identity offline before installing the new jobs.
+* The guard checks for the old snapshot and resync jobs under the configured SSH
+  account. Separately check any **former** SSH users, root, system crontabs and
+  timers. Never leave two schedules managing the same home. Keep the service user's
+  rclone credentials separate from any operator account.
+* Review Tenderseed, Tenderduty and price feeder identities before changing their
+  units. The legacy Tenderduty install reads a root-only environment file but still
+  passes arguments to its CLI. Restrict process visibility and rotate old credentials.
+  ReStake expects an operator-supplied `restake.json` template and an existing
+  checkout in `wallet_home`. Wallet data must remain outside the service home.
+
 ## Bootstrap and release verification
 
 Set `network` to `mainnet` or `testnet` on every node, including archive and snapshot
 hosts. A host alias or group selects machines independently of the profile path.
 `vars/testnet/gno.yml` remains reference-only. Its daemon does not use this Cosmovisor flow.
 
-Profiles with unavailable or invalid default snapshots set `bootstrap_snapshot_required: true`.
-Provide a trusted HTTPS `snapshot_url` for the correct chain and, when available, a
-`snapshot_checksum` in Ansible's `sha256:<digest>` format. A successful HEAD request checks
-availability only. If the release supports a full sync from genesis, explicitly set
-`bootstrap_from_genesis=true` instead. Never use that option to skip a required chain migration.
-Keep expiring URLs and credentials out of tracked files and command history.
+Profiles with unavailable or incompatible snapshots set `bootstrap_snapshot_required: true`.
+Provide a trusted HTTPS `snapshot_url` for the exact chain and release. Pin a fixed object
+with `snapshot_checksum` in `sha256:<digest>` format when possible. A rolling URL may
+change between requests. The play downloads once outside the node directory and validates
+the full archive before an explicit reset. Archive layout cannot establish the network,
+height or application compatibility. If the release supports a full sync from genesis,
+explicitly set `bootstrap_from_genesis=true` instead. Never use that option to skip a
+required chain migration. Keep expiring URLs and credentials out of tracked files and
+command history.
 
-All prebuilt downloads require a SHA-256 pin. For dYdX, Sphinx and Stable the pins are
-measurements of the release assets downloaded over HTTPS. Independently verify these with
-the publisher before authorizing a production rollout. Recheck the archive member and
-reported daemon version when updating any tag. A binary mismatch blocks initialization
-or placement. A missing or ambiguous live ABCI application version blocks hotfixes.
+All prebuilt downloads require a SHA-256 pin. Initialization fetches and checks the
+artifact even if a binary with the expected version is already present. Three profiles
+also set `binary_checksum_measured: true`. Their pins match observed downloads. An
+independent publisher SHA-256 or signed attestation was unavailable during review.
+
+| Profile | Evidence and deployment limit |
+| --- | --- |
+| [dYdX protocol/v8.0.7](https://github.com/dydxprotocol/v4-chain/releases/tag/protocol%2Fv8.0.7) | The executable identifies the [release commit](https://github.com/dydxprotocol/v4-chain/commit/637511dbc92cd0f3ed295bc1097fa7636d4e124d). The pin covers the compressed archive. |
+| [Sphinx v0.0.9](https://github.com/sphx-dev/infra-chain/releases/tag/v0.0.9) | The attached executable identifies `0.0.1-174-ga675e1c` and reports `vcs.modified=true`. Obtain confirmation for that specific build. |
+| [Stable testnet v1.8.0-rc0](https://github.com/stablelabs/dev-docs/blob/358f0d7515326b7c78fbb199762fed16fd71918a/docs/pages/en/reference/testnet-version-history.mdx#L24-L30) | The embedded commit starts with `4cc6813`. The rc1 handler belongs to a later upgrade. The rolling snapshot follows newer releases and failed archive validation. Use compatible historical state or review a current release first. |
+
+For these three, obtain the **exact asset** digest independently from a trusted publisher
+channel. Supply that value as `verified_binary_checksum` in `sha256:<digest>` format for
+the selected release. Never copy the observation into the verification field. Ansible
+checks equality before downloading and checks the downloaded bytes. The operator is
+responsible for the independent source. Leave the release on hold if evidence is missing
+or disagrees. Recheck the archive member, daemon version and upgrade plan when changing tags.
+A missing or ambiguous live ABCI application version blocks hotfixes.
 
 The Celestia profile targets [Mainnet Beta](https://docs.celestia.org/operate/networks/mainnet-beta/)
 and restricts in-place patching to app major 11. Its file checksum covers the exact JSON at
@@ -57,16 +98,30 @@ The play does not provision that infrastructure.
   Supply `state_sync_rpc_servers` as a list of two HTTPS base URLs operated independently.
   Distinct hostnames alone cannot establish independent ownership. Both must be synced to
   the right chain and agree on the block hash at the lower height minus 2,000.
-* `support_snapshot.yml` requires a compatible `cosmprund` under `{{ user_dir }}/go/bin`.
-  Configure the runtime user's rclone remote and `snapshot_endpoint` before enabling it.
-  Snapshots default to 00:00 and 12:00 unless the profile overrides them.
-  `support_backup_node.yml` installs both sets of jobs. Genesis publication is optional
-  and needs a separate HTTPS `genesis_endpoint`, AWS CLI and `snapshot_profile`.
-* `support_sync_snapshot.yml` downloads and unpacks an LZ4 tar into a private stage.
-  The layout must contain nonempty `data/application.db` data and the configured wasm
-  directories. The local signing state takes precedence over archive contents. The
-  publisher verifies versioned objects before updating aliases and metadata. Monitor
-  retained failed jobs and apply a storage retention policy to old remote versions.
+* `support_snapshot.yml` expects `{{ user_dir }}/go/bin/cosmprund`. Its help must list
+  `prune` and `db-info`. The latter must accept the stopped data directory and return
+  JSON with a positive `last_block_height`. Check compatibility on a disposable database.
+  Builds such as [Notional](https://github.com/notional-labs/cosmprund/blob/687907086f39741f7a30af0380ea3d7befa65f7d/cmd/root.go#L75-L78)
+  and [01builders](https://github.com/01builders/cosmprund/blob/8f6e42af6cbfc9edb858ec92400a72ddaec8d5f6/cmd/root.go#L30)
+  offer pruning alone. The standalone prune job does not require height reporting.
+* Configure the named rclone remote under the runtime user's own home. The default
+  `snapshot_endpoint` is `cf-r2:snapshots`. The job appends `/<network>/<chain>`
+  and uses `/<network>/wasm/<chain>` for Wasm copies. Prepare the network prefix
+  and grant scoped list, read and write access. Scheduling checks the remote name
+  with a clean cron environment. Each run lists the network prefix before downtime.
+  This cannot establish write access. Test a publication with a disposable prefix.
+* Snapshots default to 00:00 and 12:00 unless overridden. `support_backup_node.yml`
+  checks snapshot prerequisites before scheduling either job. Optional genesis publication
+  requires a separate HTTPS `genesis_endpoint`, AWS CLI and `snapshot_profile`.
+* `support_sync_snapshot.yml` stages an LZ4 tar with nonempty `data/application.db`.
+  Set `wasm: inside` for `data/wasm` or `wasm: outside` for `wasm` beside `data`.
+  The local signing record takes precedence. Empty or cache-only Wasm cannot replace
+  contract data. The publisher verifies versioned objects before updating aliases and
+  writes the full archive SHA-256 in `metadata.txt` last. Use the versioned filename
+  with its digest. Monitor failed jobs and set a storage retention policy.
+* Pruning or height validation failures leave the startup guard in place. If only
+  packaging fails after successful pruning and height validation, the job checks signing
+  state and restarts the service before propagating the error. Uploads run after restart.
 * All local maintenance commands use a nonblocking lock under the node home's
   `.maintenance` directory. If a job collides, the second one exits without touching
   the service. Prune, resync and snapshot jobs require an active, enabled unit. They

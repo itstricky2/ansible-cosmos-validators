@@ -5,7 +5,7 @@
   serial: 1
   any_errors_fatal: true
   become: true
-  become_user: cosmos
+  become_user: '{{ node_user }}'
   vars:
     horcrux_reset_config: true
     horcrux_cosigner_port: 2222

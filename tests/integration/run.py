@@ -1,9 +1,11 @@
 """Run only in a disposable Ubuntu test image with networking disabled."""
 import base64
+import hashlib
 import http.client
 import json
 import ssl
 import os
+import shlex
 import socket
 import subprocess
 import sys
@@ -31,24 +33,68 @@ def put(path, text, mode=0o644):
     path.chmod(mode)
 
 
+def runtime(host):
+    return "cosmos" if host == "alpha" else "cosmos" + host
+
+
+def own_home(host):
+    home = Path("/home/cosmos") / host
+    account = runtime(host)
+    subprocess.run(["chown", "-R", f"{account}:{account}", str(home)], check=True)
+    home.chmod(0o700)
+
+
 def setup():
-    for account in ("cosmos", "fixtureadmin"):
-        subprocess.run(["useradd", "-m", account], check=True)
+    subprocess.run(["useradd", "-m", "fixtureadmin"], check=True)
+    Path("/home/cosmos").mkdir()
+    for host in ("alpha", "beta", "dev", "first", "second", "third"):
+        subprocess.run(["useradd", "-m", "-d", "/home/cosmos/" + host, "-s", "/usr/sbin/nologin",
+                        runtime(host)], check=True)
     for name in ("service_facts", "systemd", "get_url", "apt", "ufw", "cloudflare_dns"):
         (FIX / f"{name}.py").symlink_to(Path(__file__).parent / "fixture.py")
     os.environ.update(ANSIBLE_CONFIG=str(ROOT / "tests/ansible.cfg"), ANSIBLE_ACTION_PLUGINS=str(FIX),
                       ANSIBLE_ROLES_PATH=str(ROOT / "roles"), ANSIBLE_FILTER_PLUGINS=str(ROOT / "filter_plugins"),
                       ANSIBLE_NOCOLOR="1", ANSIBLE_PIPELINING="True", ANSIBLE_INVENTORY=str(FIX / "hosts.yml"))
-    put("/usr/local/bin/systemctl", """#!/bin/sh
+    put("/usr/bin/systemctl", """#!/bin/sh
 case "$*" in
+  *ExecStart*)
+    if [ -f /tmp/fixture/uninstalled ]; then echo "LoadState=not-found"; exit 4; fi
+    owner=$(id -un)
+    [ ! -f /tmp/fixture/owner ] || owner=$(cat /tmp/fixture/owner)
+    base=$HOME
+    [ ! -f /tmp/fixture/old-home ] || base=/home/fixtureadmin
+    case "$*" in
+      *horcrux*) program=horcrux; args="start --home $base/.horcrux" ;;
+      *) program=cosmovisor; args="run start --home=$base/.gaia" ;;
+    esac
+    exe=$base/go/bin/$program
+    echo "LoadState=loaded"
+    echo "User=$owner"
+    echo "Group="
+    echo "MainPID=0"
+    echo "NeedDaemonReload=no"
+    echo "Environment=DO_NOT_LOG_THIS_MARKER=synthetic DAEMON_HOME=$base/.gaia DAEMON_NAME=gaiad"
+    echo "ExecStart={ path=$exe ; argv[]=$exe $args ; ignore_errors=no ; }"
+    ;;
   *MainPID*) cat /tmp/fixture/pid ;;
+  *LoadState,User,*)
+    if [ -f /tmp/fixture/owner ]; then
+      echo "User=$(cat /tmp/fixture/owner)"
+      echo "LoadState=loaded"
+      echo "NeedDaemonReload=no"
+    else
+      echo "LoadState=not-found"
+      exit 4
+    fi
+    ;;
   *LoadState*) echo loaded ;;
   *User*) cat /tmp/fixture/owner ;;
-  *is-active*) echo active ;;
+  *is-active*)
+    if [ -f /tmp/fixture/inactive ]; then echo inactive; exit 3; fi
+    echo active ;;
   *) exit 1 ;;
 esac
 """, 0o755)
-    put(FIX / "owner", "cosmos")
     put(FIX / "state", "running")
     put(FIX / "events", "")
     put(FIX / "version", "29.1.0")
@@ -56,8 +102,9 @@ esac
     variables = dict(ansible_connection="local", ansible_user="fixtureadmin", node_user="cosmos",
                      user_dir="/home/cosmos/{{ inventory_hostname }}", type="sentry",
                      var_file="vars/{{ network }}/{{ chain }}.yml")
-    hosts = {"mainnet": {"hosts": {h: {"network": "mainnet"} for h in ("alpha", "beta")}},
-             "testnet": {"hosts": {"dev": {"network": "testnet"}}}}
+    hosts = {"mainnet": {"hosts": {
+                 h: {"network": "mainnet", "node_user": runtime(h)} for h in ("alpha", "beta")}},
+             "testnet": {"hosts": {"dev": {"network": "testnet", "node_user": runtime("dev")}}}}
     put(FIX / "hosts.yml", yaml.safe_dump({"all": {"vars": variables, "children": hosts}}))
     for name in ("alpha", "beta", "dev"):
         home = Path("/home/cosmos") / name / ".gaia"
@@ -67,7 +114,7 @@ esac
         for release in ("genesis", "upgrades/v29.1.0"):
             put(home / "cosmovisor" / release / "bin/gaiad", "#!/bin/sh\necho 29.1.0\n", 0o755)
         (home / "cosmovisor/current").symlink_to("upgrades/v29.1.0")
-    subprocess.run(["chown", "-R", "cosmos:cosmos", "/home/cosmos"], check=True)
+        own_home(name)
 
 
 class RPC(BaseHTTPRequestHandler):
@@ -90,9 +137,13 @@ class RPC(BaseHTTPRequestHandler):
         pass
 
 
-def play(file, options="", error=None, expected=None):
+def play(file, options="", error=None, expected=None, operator=False):
     cmd = ["ansible-playbook", "-i", os.environ["ANSIBLE_INVENTORY"], file + ".yml",
            "-e", "chain=cosmos auto_confirm=true rpc_wait_timeout=1 catch_up_timeout=1 " + options]
+    if operator:
+        env = [f"{k}={v}" for k, v in os.environ.items() if k.startswith("ANSIBLE_") or
+               k in ("PATH", "COSMOS_TEST_CONTAINER")]
+        cmd = ["sudo", "-nH", "-u", "fixtureadmin", "/usr/bin/env", *env, *cmd]
     result = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=150)
     output = result.stdout
     if (bool(result.returncode) != bool(error) or (error and error not in output)
@@ -121,6 +172,8 @@ def fleet():
 def stage():
     root = Path("/home/cosmos/alpha/.gaia/cosmovisor")
     options = "target=alpha upgrade_mode=stage"
+    play("upgrade", options + " upgrade_folder=future binary_checksum_measured=true",
+         error="independent trusted source")
     play("upgrade", options, error="Check the current symlink")
     link = root / "upgrades/alias"
     link.symlink_to("v29.1.0")
@@ -130,8 +183,9 @@ def stage():
     assert (root / "current").resolve().name == "v29.1.0"
     assert "29.1.0" in (root / "current/bin/gaiad").read_text()
     assert "29.2.0" in (root / "upgrades/future/bin/gaiad").read_text()
-    play("main", "target=alpha", error="Provide a current HTTPS snapshot_url")
-    play("main", "target=alpha bootstrap_from_genesis=true snapshot_url=https://example.test",
+    play("main", "target=alpha", error="already holds a node")
+    play("main", "target=alpha reset_node=true", error="Provide a current HTTPS snapshot_url")
+    play("main", "target=alpha reset_node=true bootstrap_from_genesis=true snapshot_url=https://example.test",
          error="Do not choose both")
     play("main", "target=alpha node_user=fixtureadmin", error="Set up a separate node_user")
     assert not events()
@@ -165,7 +219,7 @@ def late():
     put(FIX / "owner", "fixtureadmin")
     play("upgrade_fleet", options, error="Never replace a service under the wrong identity")
     assert not events()
-    put(FIX / "owner", "cosmos")
+    (FIX / "owner").unlink()
     candidate = Path("/home/cosmos/alpha/.gaia/cosmovisor/upgrades/v29.1.0")
     broken = candidate / "upgrade-info.json"
     broken.mkdir()
@@ -221,9 +275,34 @@ def support():
     inventory = yaml.safe_load((FIX / "hosts.yml").read_text())
     inventory["all"]["vars"]["state_sync_rpc_servers"] = ["https://one.example.test", "https://two.example.test"]
     put(FIX / "hosts.yml", yaml.safe_dump(inventory))
+    before_snapshot = events()
     play("support_snapshot", "target=alpha", error="Install a compatible cosmprund")
     put("/home/cosmos/alpha/go/bin/cosmprund", "#!/bin/sh\nexit 1\n", 0o755)
     subprocess.run(["chown", "-R", "cosmos:cosmos", "/home/cosmos/alpha/go"], check=True)
+    play("support_backup_node", "target=alpha", error="with prune and db-info")
+    put("/home/cosmos/alpha/go/bin/cosmprund", "#!/bin/sh\nprintf '  prune\\n  db-info\\n'\n", 0o755)
+    play("support_backup_node", "target=alpha", error="Configure the snapshot remote")
+    play("support_snapshot", "target=alpha snapshot_endpoint=https://example.test", error="rclone remote")
+    play("support_snapshot", "target=alpha snapshot_dir=/home/cosmos/alpha/.gaia/data/snap",
+         error="Keep the job directory away")
+    play("support_backup_node", "target=alpha snapshot_profile=fixture", error="HTTPS genesis_endpoint")
+    assert not Path("/var/spool/cron/crontabs/cosmos").exists()
+    assert events() == before_snapshot
+    home = Path("/home/cosmos/alpha")
+    put(home / ".config/rclone/rclone.conf", f"[cf-r2]\ntype = alias\nremote = {home}/store\n", 0o600)
+    put(home / "go/bin/cosmprund", """#!/bin/sh
+case "$1" in
+  --help) printf '  prune\\n  db-info\\n' ;;
+  prune) exit 0 ;;
+  db-info) echo '{"last_block_height":42}' ;;
+  *) exit 1 ;;
+esac
+""", 0o755)
+    put(home / ".gaia/data/application.db/db", "fixture")
+    put(home / ".gaia/data/priv_validator_state.json", '{"height":"0","round":0,"step":0}')
+    put(home / ".gaia/wasm/code", "fixture")
+    (home / "store/snapshots/mainnet").mkdir(parents=True)
+    own_home("alpha")
     play("support_backup_node", "target=alpha")
     cron = Path("/var/spool/cron/crontabs/cosmos").read_text()
     assert "17 3 * * 1 " in cron and "0 */6 * * * " in cron
@@ -233,6 +312,171 @@ def support():
     assert "enable" not in policy and "NOPASSWD: ALL" not in policy
     guard = Path("/etc/systemd/system/cosmovisor-cosmos.service.d/10-maintenance.conf").read_text()
     assert "ConditionPathExists=!/home/cosmos/alpha/.gaia/.maintenance/blocked" in guard
+    script = home / ".gaia/snapshot/cosmos.sh"
+    cli = shlex.split(script.read_text().splitlines()[-1])
+    assert cli[:2] == ["exec", "/usr/bin/python3"] and str(script) in cron
+    subprocess.run(["sudo", "-nH", "-u", "cosmos", "/usr/bin/env", "-i", "PATH=/usr/bin:/bin",
+                    f"HOME={home}", "USER=cosmos", "/usr/bin/python3", "/review/tests/integration/maintenance_job.py",
+                    *cli[2:]], check=True, timeout=60)
+    store = home / "store/snapshots/mainnet"
+    latest = (store / "cosmos/cosmos_latest.tar.lz4").read_bytes()
+    assert "SHA256: " + hashlib.sha256(latest).hexdigest() in (store / "cosmos/metadata.txt").read_text()
+    assert (store / "wasm/cosmos/cosmos_wasmonly.tar.lz4").is_file()
+    assert b"priv_validator_state.json" not in subprocess.check_output(["lz4", "-dc"], input=latest)
+    print("PASS installed snapshot command with isolated runtime rclone config", flush=True)
+
+
+def helpers():
+    home = Path("/home/cosmos/alpha")
+    put(home / "go/bin/tenderduty", "#!/bin/sh\nexit 1\n", 0o755)
+    put(home / ".gaia/config/app.toml", 'minimum-gas-prices = ""\n')
+    own_home("alpha")
+    put(FIX / "owner", "fixtureadmin")
+    for helper in ("support_install_tenderduty", "support_seed", "support_price_feeder"):
+        play(helper, "target=alpha", error="Check the existing helper service")
+    play("support_update_min_gas", "target=alpha", error="Never replace a service")
+    assert not events()
+    (FIX / "owner").unlink()
+    inventory = yaml.safe_load((FIX / "hosts.yml").read_text())
+    inventory["all"]["vars"].update(pagerduty_key="DO_NOT_LOG_THIS_MARKER", key="fixture", target_ip="127.0.0.1")
+    put(FIX / "hosts.yml", yaml.safe_dump(inventory))
+    play("support_install_tenderduty", "target=alpha")
+    service = Path("/etc/systemd/system/tenderduty_cosmos.service").read_text()
+    env = Path("/etc/tenderduty_cosmos.env")
+    assert "User=cosmos" in service and "DO_NOT_LOG_THIS_MARKER" not in service
+    assert "DO_NOT_LOG_THIS_MARKER" in env.read_text() and env.stat().st_mode & 0o777 == 0o600
+    assert env.owner() == "root"
+    wallet = Path("/home/fixtureadmin/restake/src")
+    wallet.mkdir(parents=True)
+    subprocess.run(["chown", "-R", "fixtureadmin:fixtureadmin", str(wallet.parent)], check=True)
+    put("roles/support_restake/templates/restake.json", '{"test": true}')
+    play("support_restake", "target=alpha")
+    settings = wallet / "networks.local.json"
+    assert settings.owner() == "fixtureadmin" and settings.stat().st_mode & 0o777 == 0o600
+    assert not (home / "restake").exists()
+    play("support_update_min_gas", "target=alpha")
+    play("support_update_min_gas", "target=alpha")
+    put(FIX / "inactive", "")
+    play("support_update_min_gas", "target=alpha minimum_gas_price=0.01uatom")
+    assert events() == ["alpha restarted", "alpha restarted"]
+
+
+def bootstrap():
+    for action in ("uri", "command"):
+        (FIX / f"{action}.py").symlink_to(Path(__file__).parent / "fixture.py")
+    home = Path("/home/cosmos/alpha")
+    node = home / ".gaia"
+    sentinel = node / "data/application.db/fixture"
+    put(sentinel, "original")
+    put(home / "go/bin/gaiad", "#!/bin/sh\ntouch /home/cosmos/alpha/unchecked-daemon\necho 29.2.0\n", 0o755)
+    put(FIX / "binary", """#!/bin/sh
+set -eu
+case "$1" in
+  version) echo 29.2.0 ;;
+  config) exit 0 ;;
+  init)
+    while [ "$1" != "--home" ]; do shift; done
+    mkdir -p "$2/config" "$2/data"
+    touch "$2/config/client.toml"
+    cat > "$2/config/config.toml" <<'TOML'
+proxy_app = "tcp://127.0.0.1:26658"
+[rpc]
+laddr = "tcp://127.0.0.1:26657"
+pprof_laddr = "localhost:6060"
+[p2p]
+laddr = "tcp://0.0.0.0:26656"
+max_num_inbound_peers = 40
+max_num_outbound_peers = 10
+seeds = ""
+[instrumentation]
+prometheus_listen_addr = ":26660"
+prometheus = false
+TOML
+    cat > "$2/config/app.toml" <<'TOML'
+minimum-gas-prices = ""
+[api]
+address = "tcp://localhost:1317"
+[rosetta]
+address = "localhost:8080"
+[grpc]
+address = "localhost:9090"
+[grpc-web]
+address = "localhost:9091"
+TOML
+    echo '{"height":"0","round":0,"step":0}' > "$2/data/priv_validator_state.json"
+    ;;
+  *) exit 1 ;;
+esac
+""", 0o755)
+    own_home("alpha")
+    options = ("target=alpha reset_node=true node_name=fixture path=/home/cosmos/alpha/go/bin:/usr/bin:/bin "
+               "snapshot_url=https://example.test/snapshot.tar.lz4")
+    measured = options + " binary_checksum_measured=true"
+    play("main", measured, error="independent trusted source")
+    play("main", measured + " verified_binary_checksum=sha256:" + "0" * 64,
+         error="independent trusted source")
+    assert not (FIX / "downloads").exists() and not (home / "unchecked-daemon").exists()
+    put(FIX / "snapshot", "unexpected HTML")
+    play("main", options + " snapshot_checksum=md5:wrong", error="valid SHA-256")
+    play("main", options, error="Expected an LZ4 frame")
+    assert sentinel.read_text() == "original" and not events()
+    assert not list(home.glob(".snapshot-*"))
+    put(FIX / "data/application.db/db", "restored")
+    put(FIX / "data/priv_validator_state.json", "foreign")
+    put(FIX / "wasm/code", "restored")
+    for paths in (["data"], ["data", "wasm"]):
+        data = subprocess.check_output(["tar", "-C", str(FIX), "-cf", "-", *paths])
+        snapshot = subprocess.check_output(["lz4", "-c"], input=data)
+        (FIX / "snapshot").write_bytes(snapshot)
+        if len(paths) == 1:
+            play("main", options, error="Missing outside wasm")
+            assert sentinel.read_text() == "original" and not events()
+    put(FIX / "uninstalled", "")
+    before = (FIX / "downloads").read_text().splitlines()
+    approved = "sha256:" + hashlib.sha256((FIX / "binary").read_bytes()).hexdigest()
+    play("main", measured + f" binary_checksum={approved} verified_binary_checksum={approved}"
+         + " snapshot_checksum=sha256:" + hashlib.sha256(snapshot).hexdigest())
+    assert not (home / "unchecked-daemon").exists()
+    assert len((FIX / "downloads").read_text().splitlines()) == len(before) + 1
+    assert (node / "data/application.db/db").read_text() == "restored"
+    assert (node / "wasm/code").read_text() == "restored"
+    assert not list(home.glob(".snapshot-*"))
+    assert events()[-1] == "alpha enabled"
+    assert "User=cosmos" in Path("/etc/systemd/system/cosmovisor-cosmos.service").read_text()
+
+
+def migration():
+    account = "node_user=runtimefixture user_dir=/home/runtimefixture"
+    put("/etc/sudoers.d/fixtureadmin", "fixtureadmin ALL=(ALL) NOPASSWD: ALL\n", 0o440)
+    play("tests/integration/account", account, operator=True)
+    play("tests/integration/account", account, operator=True)
+    play("tests/integration/account", account + " user_dir=/home//fixtureadmin", error="dedicated node_user")
+    subprocess.run(["usermod", "-a", "-G", "sudo", "runtimefixture"], check=True)
+    play("tests/integration/account", account, error="privileged group")
+    put("/etc/sudoers.d/fixture", "cosmos ALL=(ALL) NOPASSWD: ALL\n", 0o440)
+    play("main", "target=alpha", error="broad sudo")
+    Path("/etc/sudoers.d/fixture").unlink()
+    base = Path("/home/cosmos/alpha")
+    base.chmod(0o755)
+    play("main", "target=alpha", error="private runtime home")
+    base.chmod(0o700)
+    put(base / ".gaia/.maintenance/pending", "fixture")
+    own_home("alpha")
+    play("support_remove_node", "target=alpha", error="Refuse a reset or removal")
+    play("main", "target=alpha reset_node=true", error="Refuse a reset or removal")
+    (base / ".gaia/.maintenance/pending").unlink()
+    put(FIX / "old-home", "")
+    play("main", "target=alpha", error="unit paths")
+    (FIX / "old-home").unlink()
+    for name in ("snapshot", "resync"):
+        job = f"#Ansible: cosmos {name}\n0 6 * * * true\n"
+        subprocess.run(["crontab", "-u", "fixtureadmin", "-"], input=job, text=True, check=True)
+        play("support_snapshot", "target=alpha", error="legacy cron")
+    subprocess.run(["crontab", "-u", "fixtureadmin", "-"], input=b"", check=True)
+    subprocess.run(["usermod", "-s", "/bin/bash", "cosmos"], check=True)
+    play("main", "target=alpha", error="dedicated runtime account")
+    assert not events()
+    assert not Path("/var/spool/cron/crontabs/cosmos").exists()
 
 
 def origin():
@@ -286,7 +530,7 @@ def signers(patching=False):
     put(FIX / "pid", str(os.getpid()))
     inventory = yaml.safe_load((FIX / "hosts.yml").read_text())
     names = ("first", "second", "third")
-    peers = {name: {"ansible_host": f"127.0.0.{i}"} for i, name in enumerate(names, 1)}
+    peers = {name: {"ansible_host": f"127.0.0.{i}", "node_user": runtime(name)} for i, name in enumerate(names, 1)}
     inventory["all"]["children"]["horcrux_fixture"] = {
         "hosts": peers, "vars": {"nodes": ["tcp://127.0.0.1:12257"], "horcrux_ready_retries": 1}}
     put(FIX / "hosts.yml", yaml.safe_dump(inventory, sort_keys=False))
@@ -299,7 +543,7 @@ def signers(patching=False):
         put(base / "go/bin/horcrux", (ROOT / "tests/integration/horcrux.py").read_text(), 0o755)
         put(base / ".horcrux/fixture-leader", "1")
         put(base / ".horcrux/config.yaml", yaml.safe_dump(cfg))
-    subprocess.run(["chown", "-R", "cosmos:cosmos", "/home/cosmos"], check=True)
+        own_home(name)
     options = "target=horcrux_fixture"
     if patching:
         put(FIX / "patch", "")
@@ -335,6 +579,6 @@ if __name__ == "__main__":
     setup()
     server = HTTPServer(("127.0.0.1", 12257), RPC)
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    suites = {"fleet": fleet, "stage": stage, "hotfix": hotfix, "late": late, "support": support,
+    suites = {"helpers": helpers, "bootstrap": bootstrap, "migration": migration, "fleet": fleet, "stage": stage, "hotfix": hotfix, "late": late, "support": support,
               "signers": signers, "origin": origin, "patch": lambda: signers(patching=True)}
     suites[sys.argv[1]]()

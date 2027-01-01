@@ -1,4 +1,5 @@
 """Ansible action doubles. Loaded only by the network-isolated container tests."""
+import hashlib
 from pathlib import Path
 
 from ansible.plugins.action import ActionBase
@@ -24,17 +25,46 @@ class ActionModule(ActionBase):
             if (fixtures / "patch").exists():
                 units = {} if host == "alpha" else {"horcrux.service": service}
             return {"ansible_facts": {"services": units}}
+        if action == "uri" and args.get("method") == "HEAD":
+            return {"changed": False, "status": 200}
+        if action == "command":
+            argv = args.get("argv", [])
+            if len(argv) == 4 and argv[1].endswith("/maintenance.py") and argv[2] == "restore":
+                args = dict(args, argv=[argv[0], "/review/tests/integration/maintenance_job.py", *argv[1:]])
+            return self._execute_module(module_name="ansible.builtin.command", module_args=args, task_vars=task_vars)
         if action == "get_url":
+            if args["url"] == "https://example.test/snapshot.tar.lz4":
+                data = (fixtures / "snapshot").read_bytes()
+                digest = "sha256:" + hashlib.sha256(data).hexdigest()
+                if args.get("checksum", digest) != digest:
+                    return {"failed": True, "msg": "Checksum mismatch"}
+                path = Path(args["dest"])
+                assert path.parent == Path("/home/cosmos/alpha")
+                path.write_bytes(data)
+                with (fixtures / "downloads").open("a") as log:
+                    print(path.name, file=log)
+                return {"changed": True}
+            if args["url"].startswith("https://snapshots.polkachu.com/"):
+                Path(args["dest"]).write_text('{"chain_id":"cosmoshub-4"}')
+                return {"changed": True}
             if not args["url"].startswith("https://github.com/cosmos/gaia/"):
                 return {"failed": True, "msg": "Unexpected artifact"}
             path = Path(args["dest"])
-            path.write_text("#!/bin/sh\necho 29.2.0\n")
+            if (fixtures / "binary").exists():
+                data = (fixtures / "binary").read_bytes()
+                if "sha256:" + hashlib.sha256(data).hexdigest() != args.get("checksum"):
+                    return {"failed": True, "msg": "Unexpected binary checksum"}
+                path.write_bytes(data)
+            else:
+                path.write_text("#!/bin/sh\necho 29.2.0\n")
             path.chmod(0o755)
             return {"changed": True}
         if action == "systemd":
             if self._play_context.become_user != "root":
                 return {"failed": True, "msg": "Expected service control as root"}
-            event = args.get("state", "reload")
+            event = args.get("state", "enabled" if args.get("enabled") else "reload")
+            if args.get("daemon_reload"):
+                (fixtures / "uninstalled").unlink(missing_ok=True)
             with (fixtures / "events").open("a") as out:
                 print(host, event, file=out)
             if (fixtures / ("fail-" + event)).exists():

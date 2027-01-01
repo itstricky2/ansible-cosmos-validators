@@ -104,6 +104,9 @@ class MaintenanceTests(unittest.TestCase):
         self.events = []
         self.node.systemctl = self.systemctl
         self.node.wait_healthy = Mock()
+        pruner_check = patch.object(archives, "require_snapshot_pruner")
+        self.pruner_check = pruner_check.start()
+        self.addCleanup(pruner_check.stop)
         (home / "rpc.json").write_text(json.dumps(SERVERS))
         replacement = patch.object(maintenance, "HERE", home)
         replacement.start()
@@ -259,6 +262,53 @@ class MaintenanceTests(unittest.TestCase):
         self.assertTrue(self.node.block.exists())
         self.assertNotIn("start", self.events)
 
+    def test_incompatible_pruner_is_rechecked_at_runtime_before_stop(self):
+        self.pruner_check.side_effect = RuntimeError("no db-info")
+        with (patch.object(shutil, "which", return_value="test"),
+              self.assertRaisesRegex(RuntimeError, "db-info")):
+            self.job("snapshot", output=self.node.home / "out", prefix="store:bucket/mainnet")
+        self.assertNotIn("stop", self.events)
+        self.assertFalse(self.node.block.exists())
+
+    def test_missing_snapshot_remote_prevents_downtime(self):
+        with (patch.object(shutil, "which", return_value="test"),
+              patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], 0, "other:\n")) as run,
+              self.assertRaisesRegex(RuntimeError, "snapshot remote")):
+            self.job("snapshot", output=self.node.home / "out", prefix="store:bucket/mainnet")
+        run.assert_called_once()
+        self.assertNotIn("stop", self.events)
+        self.assertFalse(self.node.block.exists())
+
+    def test_packaging_error_restarts_only_after_prune_and_db_info(self):
+        for step in ("prune", "db-info", "compress"):
+            self.events.clear()
+            self.node.block.unlink(missing_ok=True)
+            failure = OSError("fixture")
+            with (self.subTest(step=step), patch.object(shutil, "which", return_value="test"),
+                  patch.object(archives, "require_remote"), patch.object(archives, "publish") as publish,
+                  patch.object(subprocess, "run", side_effect=failure if step == "prune" else None),
+                  patch.object(archives, "snapshot_height", return_value=42,
+                               side_effect=failure if step == "db-info" else None),
+                  patch.object(archives, "compress", side_effect=failure), self.assertRaises(OSError)):
+                self.job("snapshot", output=self.node.home / "out", prefix="store:bucket/mainnet")
+            self.assertEqual("start" in self.events, step == "compress")
+            self.assertEqual(self.node.block.exists(), step != "compress")
+            publish.assert_not_called()
+
+    def test_restore_preserves_existing_wasm_even_without_a_profile_hint(self):
+        source = self.node.home / "input"
+        (source / "data").mkdir(parents=True)
+        (source / "data/application.db").write_text("fixture")
+        (source / "data/wasm/cache").mkdir(parents=True)
+        (self.node.data / "wasm").mkdir()
+        (self.node.data / "wasm/code").write_text("preserve")
+        archive = self.node.home / "download.tar.lz4"
+        archives.compress(source, ["data"], archive)
+        with self.assertRaisesRegex(ValueError, "inside wasm"):
+            self.job("restore", archive=archive)
+        self.assertEqual((self.node.data / "wasm/code").read_text(), "preserve")
+        self.assertNotIn("stop", self.events)
+
     def test_update_checkpoint_after_failed_trial_start(self):
         def advance():
             self.state.write_text(json.dumps(signing(12346)))
@@ -308,8 +358,10 @@ class MaintenanceTests(unittest.TestCase):
                 self.assertFalse(self.node.block.exists())
 
     def test_failed_stop_cannot_publish(self):
-        self.node.systemctl = Mock(side_effect=["active", "enabled", "/test/10-maintenance.conf", None, "active"])
-        with patch.object(shutil, "which", return_value="test"), patch.object(archives, "publish") as publish:
+        self.node.systemctl = Mock(side_effect=["active", "enabled", "active", "enabled",
+                                                "/test/10-maintenance.conf", None, "active"])
+        with (patch.object(shutil, "which", return_value="test"), patch.object(archives, "require_remote"),
+              patch.object(archives, "publish") as publish):
             with self.assertRaises(RuntimeError):
                 self.job("snapshot", output=self.node.home / "out", prefix="test")
             publish.assert_not_called()
@@ -350,16 +402,45 @@ class ArchiveTests(unittest.TestCase):
                 stream.addfile(item, io.BytesIO(value or b""))
         self.archive.write_bytes(subprocess.check_output(["lz4", "-c"], input=raw.getvalue()[:tail]))
 
+    def test_prune_alone_cannot_produce_a_verified_snapshot_height(self):
+        for usage in ("  prune  Clean the DB\n", "  db-info-old\n  prune\n"):
+            with patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], 0, usage, "")):
+                with self.assertRaisesRegex(RuntimeError, "prune and db-info"):
+                    archives.require_snapshot_pruner("fixture")
+
     def test_malformed_tar_inside_valid_lz4(self):
         self.prepare([("data/application.db/file", b"test")], tail=1024)
         with self.assertRaises((ValueError, tarfile.TarError)):
             archives.read_archive(self.archive)
 
+    def test_uncompressed_tar_and_empty_contract_directories_are_rejected(self):
+        self.prepare([("data/application.db/db", b"db"), ("wasm/cache/tmp", b"cache")])
+        with self.assertRaisesRegex(ValueError, "outside wasm"):
+            archives.validate_wasm(self.stage, "outside", archives.read_archive(self.archive))
+        raw = subprocess.check_output(["lz4", "-dc", str(self.archive)])
+        self.archive.write_bytes(raw)
+        with self.assertRaisesRegex(ValueError, "LZ4 frame"):
+            archives.read_archive(self.archive)
+
+    @unittest.skipUnless(shutil.which("rclone"), "requires rclone")
+    def test_remote_preflight_uses_the_runtime_configuration(self):
+        remote = self.root / "fixture.conf"
+        remote.write_text("[fixture]\ntype = alias\nremote = " + str(self.root) + "\n")
+        (self.root / "bucket/mainnet").mkdir(parents=True)
+        with patch.dict("os.environ", RCLONE_CONFIG=str(remote)):
+            archives.require_remote("fixture:bucket/mainnet")
+            with self.assertRaisesRegex(RuntimeError, "Cannot list"):
+                archives.require_remote("fixture:bucket/testnet")
+            with self.assertRaises(ValueError):
+                archives.require_remote("https://example.test/mainnet")
+
     def test_layout_links_and_duplicates(self):
         for members in ([("unrelated", b"test")], [("data/../other", b"test")],
                         [("data/file", None)], [("/data/file", b"test")],
                         [("data/application.db/file", b"db")] * 2,
-                        [("data/application.db/file", b"")]):
+                        [("data/application.db/file", b"")],
+                        [("data/application.db/db", b"db"), ("wasm", b"file")],
+                        [("data/application.db/db", b"db"), ("data/wasm", b"file")]):
             with self.subTest(members=members), self.assertRaises(ValueError):
                 self.prepare(members)
                 archives.read_archive(self.archive)

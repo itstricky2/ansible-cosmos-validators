@@ -10,7 +10,7 @@ case "$version" in
 esac
 image="cosmos-tests:$version"
 docker build --build-arg VERSION="$version" --build-arg CORE="$core" -t "$image" - < tests/Dockerfile
-for suite in unit fleet stage hotfix late support origin signers patch; do
+for suite in unit fleet stage hotfix late helpers bootstrap migration support origin signers patch; do
     echo "Running $suite on $version"
     git archive HEAD -- . ':(exclude)local' ':(exclude)inventory.yml' |
         docker run --rm --network=none -i -e COSMOS_TEST_CONTAINER=1 "$image" \

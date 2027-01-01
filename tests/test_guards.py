@@ -57,7 +57,12 @@ class Profiles(unittest.TestCase):
             self.assertEqual(load(f"vars/{path}.yml")["upgrade_mode"], "hotfix")
         self.assertEqual(load("vars/mainnet/celestia.yml")["chain_id"], "celestia")
         self.assertRegex(load("vars/mainnet/dydx.yml")["binary_member"], "^build/dydxprotocold")
-        for path in ("mainnet/pocket", "testnet/union"):
+        for name in ("mainnet/dydx", "testnet/sphinx", "testnet/stable"):
+            self.assertIs(load(f"vars/{name}.yml")["binary_checksum_measured"], True)
+        stable = load("vars/testnet/stable.yml")
+        self.assertEqual(stable["upgrade_folder"], stable["node_version"])
+        self.assertNotIn("snapshot_url", stable)
+        for path in ("mainnet/pocket", "testnet/union", "testnet/stable"):
             self.assertTrue(load(f"vars/{path}.yml")["bootstrap_snapshot_required"])
         self.assertIn("daemon_version_expected", load("vars/testnet/sphinx.yml"))
 
@@ -120,7 +125,7 @@ class Templates(unittest.TestCase):
         marker = "DO_NOT_INCLUDE_THIS_TEST_MARKER"
         variables = dict(wallet_secret=marker, wallet_key="operator's alias", wallet_cli="cli",
                          gas_params="--gas auto", maintenance_dir="/test/tools", chain="test",
-                         snapshot_dir="/test/out", snapshot_endpoint="store:bucket", network="testnet",
+                         snapshot_dir="/test/out", snapshot_endpoint="store:bucket", genesis_endpoint="https://objects.test", network="testnet",
                          chain_network="testnet", user_dir="/test", folder=".node", snapshot_profile="test")
         files = list((ROOT / "roles").glob("support_*/templates/*.sh.j2"))
         self.assertGreaterEqual(len(files), 10)

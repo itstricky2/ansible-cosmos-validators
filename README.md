@@ -136,8 +136,9 @@ ansible-playbook main.yml -e "target=<mainnet|testnet>" -e "chain=<chain>"
 
 Use `main.yml` for new nodes. Check the chain profile first. If it sets `bootstrap_snapshot_required`,
 supply a current, trusted HTTPS `snapshot_url` or explicitly choose `bootstrap_from_genesis=true`
-only if the selected version can sync from genesis. The play checks source availability before installation.
-See [bootstrap and recovery](OPERATIONS.md) for checksums and deployment requirements.
+only if the selected version can sync from genesis. The dYdX, Sphinx and Stable profiles require
+a separately sourced `verified_binary_checksum` before downloading. See the
+[release evidence and migration steps](OPERATIONS.md#bootstrap-and-release-verification).
 
 ### Back up validator keys
 
@@ -301,7 +302,7 @@ Operator controls include `dry_run`, `auto_confirm`, `reboot` (default `true`),
 | `upgrade_fleet.yml` | Stage releases, activate hotfixes or recover a late upgrade |
 | `patch_node.yml` | OS patch upgrade (apt, same release) with rolling reboot and service verification |
 | `node_alertmanager.yml` | Installs and configures alert manager |
-| `node_tenderduty.yml` | Install Tenderduty |
+| `support_install_tenderduty.yml` | Install the legacy Tenderduty service under the runtime account |
 | `setup.yml`| Secure the server with ssh config changes and firewall rules, and install dependencies |
 | `support_backup_node.yml` | Install snapshot, state sync and resync jobs, plus optional genesis publication |
 | `support_snapshot.yml` | Install snapshot script and a cron job |
