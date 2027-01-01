@@ -1,0 +1,3 @@
+---
+dependencies:
+  - role: support_state_sync

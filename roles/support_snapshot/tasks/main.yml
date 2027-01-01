@@ -1,22 +1,39 @@
+---
+- name: Check the pruning tool
+  include_role:
+    name: node_maintenance
+    tasks_from: pruner.yml
+
+- name: Install the snapshot transfer tool
+  become: true
+  become_user: root
+  apt:
+    name: rclone
+    state: present
+
+- name: Require the snapshot network
+  assert:
+    that: network | default('') in ['mainnet', 'testnet']
+
 - name: Create directory
   file:
     path: '{{ snapshot_dir }}'
     state: directory
     mode: '0755'
-    owner: '{{ ansible_user }}'
-    group: '{{ ansible_user }}'
+    owner: '{{ node_user }}'
+    group: '{{ node_user }}'
 
 - name: Copy snapshot script
   template:
     src: 'snapshot.sh.j2'
     dest: '{{ snapshot_dir }}/{{ chain }}.sh'
-    owner: '{{ ansible_user }}'
-    group: '{{ ansible_user }}'
+    owner: '{{ node_user }}'
+    group: '{{ node_user }}'
     mode: '0700'
 
 - name: Create cronjob
   cron:
-    user: '{{ ansible_user }}'
+    user: '{{ node_user }}'
     name: '{{ chain }} snapshot'
     minute: '{{ snapshot_minute }}'
     hour: '{{ snapshot_hour }}'

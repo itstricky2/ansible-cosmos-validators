@@ -21,6 +21,13 @@
     fail_msg: 'Not confirmed. Nothing was removed.'
     quiet: true
 
+- name: Verify ownership before stopping the unit or removing data
+  include_role:
+    name: node_account
+    tasks_from: check.yml
+  vars:
+    managed_unit: '{{ cosmovisor_service_name }}'
+
 - name: Look for the service
   stat:
     path: '/etc/systemd/system/{{ cosmovisor_service_name }}.service'
@@ -28,6 +35,7 @@
 
 - name: Stop node process
   become: true
+  become_user: root
   systemd:
     name: '{{ cosmovisor_service_name }}'
     state: stopped
@@ -46,6 +54,7 @@
 
 - name: remove systemd file
   become: true
+  become_user: root
   file:
     path: '/etc/systemd/system/{{ cosmovisor_service_name }}.service'
     state: absent
@@ -63,10 +72,15 @@
   when: binary_users.stdout | length == 0
 
 - name: remove genesis file, snapshot file, state sync file and resync files
+  become: true
+  become_user: root
   file:
     path: '{{ item }}'
     state: absent
   loop:
+  - '{{ maintenance_dir }}'
+  - '/etc/sudoers.d/cosmos-{{ service_prefix | replace(".", "_") }}'
+  - '/etc/systemd/system/{{ cosmovisor_service_name }}.service.d/10-maintenance.conf'
   - '{{ user_dir }}/snapshot/{{ chain }}.sh'
   - '{{ user_dir }}/genesis/{{ chain }}.sh'
   - '{{ user_dir }}/state_sync/{{ chain }}.sh'
@@ -75,6 +89,7 @@
 
 - name: remove nginx files
   become: true
+  become_user: root
   file:
     path: '{{ item }}'
     state: absent
@@ -84,12 +99,12 @@
 
 - name: remove snapshot cronjob
   cron:
-    user: '{{ ansible_user }}'
+    user: '{{ node_user }}'
     name: '{{ chain }} snapshot'
     state: absent
 
 - name: remove resync cronjob
   cron:
-    user: '{{ ansible_user }}'
+    user: '{{ node_user }}'
     name: '{{ chain }} resync'
     state: absent

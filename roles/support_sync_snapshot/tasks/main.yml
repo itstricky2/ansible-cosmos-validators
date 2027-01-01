@@ -1,74 +1,36 @@
-- meta: end_play
-  when: snapshot_url is undefined
+---
+- name: Require an explicit HTTPS archive
+  assert:
+    that: snapshot_url | default('') is match('^https://')
+    fail_msg: 'Supply a current, trusted HTTPS snapshot_url for {{ chain_id }}.'
 
-- name: Print snapshot_url
-  debug:
-    msg: 'Downloading {{ chain }} snapshot {{ snapshot_url  }}'
+- name: Allocate a unique download in the node home
+  tempfile:
+    state: file
+    path: '{{ user_dir }}/{{ folder }}'
+    suffix: .tar.lz4
+  register: downloaded_snapshot
 
-- name: Download snapshot
-  get_url:
-    url: '{{ snapshot_url }}'
-    dest: '{{ user_dir }}/{{ folder }}/snapshot-{{ chain }}.tar.gz'
-    mode: '0644'
+- name: Stage and activate a complete snapshot
+  block:
+    - name: Download the snapshot
+      get_url:
+        url: '{{ snapshot_url }}'
+        dest: '{{ downloaded_snapshot.path }}'
+        mode: '0600'
+        force: true
+        checksum: '{{ snapshot_checksum | default(omit) }}'
+      no_log: true
 
-- name: Verify downloaded archive integrity before touching live data
-  command: 'lz4 -t {{ user_dir }}/{{ folder }}/snapshot-{{ chain }}.tar.gz'
-  changed_when: false
-
-- name: Stop node process
-  become: true
-  systemd:
-    name: '{{ cosmovisor_service_name }}'
-    state: stopped
-    daemon_reload: yes
-    enabled: yes
-
-- name: Move priv_validator_state.json to a safe location
-  command: 'mv {{ user_dir }}/{{ folder }}/data/priv_validator_state.json {{ user_dir }}/{{ folder }}'
-  args:
-    # Left behind when an earlier run failed half-way. It is the real state, and data/ now holds an empty one.
-    creates: '{{ user_dir }}/{{ folder }}/priv_validator_state.json'
-
-- name: Unsafe reset
-  shell: '{{ user_dir }}/go/bin/{{ daemon }} tendermint unsafe-reset-all --home {{ user_dir }}/{{ folder }} --keep-addr-book'
-
-- name: Remove wasm folder
-  file:
-    path: '{{ user_dir }}/{{ folder }}/wasm'
-    state: absent
-
-- name: Extract snapshot
-  shell: 'set -o pipefail; lz4 -c -d {{ user_dir }}/{{ folder }}/snapshot-{{ chain }}.tar.gz | tar -x -C {{ user_dir }}/{{ folder }}'
-  args:
-    executable: /bin/bash
-
-- name: Move priv_validator_state.json back
-  command: 'mv {{ user_dir }}/{{ folder }}/priv_validator_state.json {{ user_dir }}/{{ folder }}/data/'
-
-- name: Pause for 5 seconds
-  pause:
-    seconds: 5
-
-- name: start node process
-  become: true
-  systemd:
-    name: '{{ cosmovisor_service_name }}'
-    state: started
-    daemon_reload: yes
-    enabled: yes
-
-- name: Pause for 10 seconds
-  pause:
-    seconds: 10
-
-- name: Delete the downloaded snapshot file
-  file:
-    path: '{{ user_dir }}/{{ folder }}/snapshot-{{ chain }}.tar.gz'
-    state: absent
-
-- name: Ensure it is running
-  uri:
-    url: 'http://localhost:{{ custom_port_prefix }}57/abci_info'
-    method: GET
-    status_code: 200
-  ignore_errors: true
+    - name: Validate in staging, preserve local state, activate and verify block progress
+      command:
+        argv:
+          - /usr/bin/python3
+          - '{{ maintenance_dir }}/maintenance.py'
+          - restore
+          - '{{ downloaded_snapshot.path }}'
+  always:
+    - name: Remove only this run's temporary download
+      file:
+        path: '{{ downloaded_snapshot.path }}'
+        state: absent

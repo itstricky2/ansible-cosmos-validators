@@ -4,6 +4,12 @@
     fail_msg: 'Set network to mainnet or testnet for {{ inventory_hostname }}. It is "{{ chain_network }}".'
     quiet: true
 
+- name: Require the HTTPS object storage endpoint and CLI profile
+  assert:
+    that:
+      - genesis_endpoint | default(snapshot_endpoint | default('')) is match('^https://')
+      - snapshot_profile | default('') | length > 0
+
 - name: Create directory
   file:
     path: '{{ user_dir }}/genesis'
@@ -14,6 +20,6 @@
   template:
     src: 'genesis.sh.j2'
     dest: '{{ user_dir }}/genesis/{{ chain }}.sh'
-    owner: '{{ ansible_user }}'
-    group: '{{ ansible_user }}'
+    owner: '{{ node_user }}'
+    group: '{{ node_user }}'
     mode: '0700'

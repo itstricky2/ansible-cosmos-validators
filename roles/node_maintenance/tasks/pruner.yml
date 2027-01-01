@@ -1,0 +1,14 @@
+---
+- name: Check cosmprund before scheduling a job that requires it
+  stat:
+    path: '{{ user_dir }}/go/bin/cosmprund'
+    get_checksum: false
+    get_mime: false
+  register: installed_pruner
+
+- name: Require an executable pruner
+  assert:
+    that:
+      - installed_pruner.stat.isreg | default(false)
+      - installed_pruner.stat.executable | default(false)
+    fail_msg: 'Install a compatible cosmprund in the runtime user go/bin first.'

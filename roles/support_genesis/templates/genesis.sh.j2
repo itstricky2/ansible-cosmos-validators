@@ -1,9 +1,6 @@
 #!/bin/bash
-
-# Transfer the genesis file
-cd {{ user_dir }}/{{ folder }}/config
-{% if chain_network == 'testnet' %}
-aws s3 --endpoint="{{ snapshot_endpoint }}" --acl="public-read" cp genesis.json "s3://testnet-genesis/{{ chain }}/" --profile={{ snapshot_profile }}
-{% else %}
-aws s3 --endpoint="{{ snapshot_endpoint }}" --acl="public-read" cp genesis.json "s3://genesis/{{ chain }}/" --profile={{ snapshot_profile }}
-{% endif %}
+set -euo pipefail
+cd {{ (user_dir ~ '/' ~ folder ~ '/config') | quote }}
+aws s3 --endpoint-url {{ genesis_endpoint | default(snapshot_endpoint) | quote }} --acl public-read \
+    cp genesis.json {{ ('s3://' ~ ('testnet-genesis' if chain_network == 'testnet' else 'genesis') ~ '/' ~ chain ~ '/') | quote }} \
+    --profile {{ snapshot_profile | quote }}

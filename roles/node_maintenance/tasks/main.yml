@@ -1,0 +1,76 @@
+---
+- name: Verify service ownership before making changes
+  include_role:
+    name: node_account
+    tasks_from: check.yml
+  vars:
+    managed_unit: '{{ cosmovisor_service_name }}'
+
+- name: Install local maintenance dependencies
+  become: true
+  become_user: root
+  apt:
+    name: [cron, jq, lz4, python3-toml]
+    state: present
+
+- name: Create a private directory per service
+  file:
+    path: '{{ maintenance_dir }}'
+    state: directory
+    mode: '0700'
+
+- name: Install the maintenance tools together
+  copy:
+    src: '{{ item }}'
+    dest: '{{ maintenance_dir }}/{{ item }}'
+    mode: '0700'
+  loop:
+    - maintenance.py
+    - archives.py
+    - state_sync.py
+
+- name: Save only the non-secret parameters for this node
+  copy:
+    content: '{{ maintenance_config | to_nice_json }}'
+    dest: '{{ maintenance_dir }}/node.json'
+    mode: '0600'
+  vars:
+    maintenance_config:
+      unit: '{{ cosmovisor_service_name }}'
+      home: '{{ user_dir }}/{{ folder }}'
+      pruner: '{{ user_dir }}/go/bin/cosmprund'
+      rpc_port: '{{ custom_port_prefix }}57'
+      chain_id: '{{ chain_id }}'
+      chain: '{{ chain }}'
+      wasm: "{{ wasm | default('') }}"
+      timeout: "{{ maintenance_timeout | default(1800) | int }}"
+
+- name: Install the boot guard for new and existing Cosmovisor units
+  become: true
+  become_user: root
+  block:
+    - name: Create the unit override directory
+      file:
+        path: '/etc/systemd/system/{{ cosmovisor_service_name }}.service.d'
+        state: directory
+        mode: '0755'
+
+    - name: Refuse all starts during an incomplete database swap
+      copy:
+        dest: '/etc/systemd/system/{{ cosmovisor_service_name }}.service.d/10-maintenance.conf'
+        content: |
+          [Unit]
+          ConditionPathExists=!{{ user_dir }}/{{ folder }}/.maintenance/blocked
+        mode: '0644'
+
+    - name: Restrict noninteractive service control to this unit
+      copy:
+        dest: '/etc/sudoers.d/cosmos-{{ service_prefix | replace(".", "_") }}'
+        mode: '0440'
+        validate: '/usr/sbin/visudo -cf %s'
+        content: |
+          {{ node_user }} ALL=(root) NOPASSWD: /usr/bin/systemctl stop {{ cosmovisor_service_name }}, /usr/bin/systemctl start {{ cosmovisor_service_name }}, /usr/bin/systemctl enable {{ cosmovisor_service_name }}
+
+    - name: Load the boot guard before installing jobs
+      systemd:
+        daemon_reload: true
