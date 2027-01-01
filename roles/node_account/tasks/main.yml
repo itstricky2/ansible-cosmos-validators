@@ -1,0 +1,56 @@
+---
+- name: Separate SSH administration from the service account
+  assert:
+    that:
+      - node_user is match('^[a-z_][a-z0-9_-]*$')
+      - node_user not in ['root', ansible_user]
+      - user_dir is match('^/(home|srv|archive|var/lib)/[A-Za-z0-9_/-]+$')
+      - user_dir != '/home/' ~ ansible_user
+      - not user_dir.startswith('/home/' ~ ansible_user ~ '/')
+    fail_msg: 'Use a dedicated node_user and user_dir. Migrate existing installations offline before switching users.'
+
+- name: Check for an existing login with the requested runtime name
+  command: 'getent passwd {{ node_user }}'
+  register: existing_runtime
+  changed_when: false
+  failed_when: existing_runtime.rc not in [0, 2]
+
+- name: Never repurpose a login or relocate an existing account
+  assert:
+    that:
+      - existing_runtime.stdout.split(':')[5] == user_dir
+      - existing_runtime.stdout.split(':')[6] in ['/bin/false', '/sbin/nologin', '/usr/sbin/nologin']
+    fail_msg: 'Choose a dedicated runtime account or migrate it offline first.'
+  when: existing_runtime.rc == 0
+
+- name: Check existing home ownership without changing deployed keys or data
+  stat:
+    path: '{{ user_dir }}'
+  register: runtime_home
+
+- name: Refuse implicit migration of an existing home
+  assert:
+    that: not runtime_home.stat.exists or (runtime_home.stat.isdir and runtime_home.stat.pw_name == node_user)
+    fail_msg: 'Existing user_dir must belong to the dedicated service user. No ownership changes were made.'
+
+- name: Create the isolated runtime group
+  group:
+    name: '{{ node_user }}'
+    system: true
+
+- name: Provision the runtime account without an interactive shell
+  user:
+    name: '{{ node_user }}'
+    home: '{{ user_dir }}'
+    group: '{{ node_user }}'
+    create_home: true
+    system: true
+    shell: /usr/sbin/nologin
+
+- name: Restrict access to the runtime home
+  file:
+    path: '{{ user_dir }}'
+    state: directory
+    owner: '{{ node_user }}'
+    group: '{{ node_user }}'
+    mode: '0700'

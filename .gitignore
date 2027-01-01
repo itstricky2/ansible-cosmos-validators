@@ -1,6 +1,37 @@
+# Operator inventory, exports and private notes
 debug.yml
-.vscode
 inventory.yml
-.DS_Store
 local/*
 directory.*
+/exports/
+/client-data/
+*.bak
+*.retry
+
+# Credentials, signer and wallet material
+.env
+.env.*
+!.env.example
+*.pem
+*.crt
+*.key
+*.p12
+*.pfx
+*.kdbx
+*.secret
+secrets.*
+credentials*.json
+priv_validator_*.json
+node_key.json
+ecies_keys.json
+rsa_keys.json
+*_shard.json
+
+# Editor and test output
+.vscode
+.DS_Store
+*.swp
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/

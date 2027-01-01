@@ -1,5 +1,6 @@
 - name: Open p2p port
   become: true
+  become_user: root
   ufw:
     rule: allow
     port: '{{ custom_port_prefix }}56'
@@ -9,6 +10,7 @@
 
 - name: Open prometheus cosmos port
   become: true
+  become_user: root
   ufw:
     rule: allow
     port: '{{ custom_port_prefix }}61'
@@ -24,6 +26,7 @@
 
 - name: copy service file mainnet
   become: true
+  become_user: root
   template:
     src: 'cosmovisor.service.j2'
     dest: '/etc/systemd/system/{{ cosmovisor_service_name }}.service'
@@ -33,6 +36,7 @@
 
 - name: start cosmovisor service
   become: true
+  become_user: root
   systemd:
     name: '{{ cosmovisor_service_name }}'
     state: restarted
@@ -45,4 +49,8 @@
     url: 'http://localhost:{{ custom_port_prefix }}57/abci_info'
     method: GET
     status_code: 200
+  register: first_start
+  until: first_start.status | default(0) == 200
+  retries: 30
+  delay: 5
   when: snapshot_url is not defined

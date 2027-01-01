@@ -8,6 +8,7 @@
 
 - name: Restart cosmovisor service
   become: true
+  become_user: root
   systemd:
     name: '{{ cosmovisor_service_name }}'
     state: restarted

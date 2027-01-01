@@ -12,7 +12,10 @@ cosmovisor_version: 'v1.7.1'
 cosmovisor_service_name: 'cosmovisor-{{ service_prefix }}'
 
 # config
+# SSH administration and daemon execution use distinct identities.
+node_user: cosmos
 service_prefix: "{{ chain }}"
+maintenance_dir: "{{ user_dir }}/.cosmos-ops/{{ service_prefix }}"
 node_exporter: true
 promtail: false
 nginx: false

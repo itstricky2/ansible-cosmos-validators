@@ -1,5 +1,6 @@
 - name: open p2p port
   become: true
+  become_user: root
   command: 'ufw allow {{ custom_port_prefix }}56/tcp'
 
 - name: Create folder
@@ -11,20 +12,23 @@
   template:
     src: 'config.toml.j2'
     dest: '{{ user_dir }}/seeds/{{ folder }}/config/config.toml'
-    owner: '{{ ansible_user }}'
-    group: '{{ ansible_user }}'
+    owner: '{{ node_user }}'
+    group: '{{ node_user }}'
     mode: '0644'
 
 - name: copy node_key.json
+  no_log: true
+  diff: false
   template:
     src: 'node_key.json.j2'
     dest: '{{ user_dir }}/seeds/{{ folder }}/config/node_key.json'
-    owner: '{{ ansible_user }}'
-    group: '{{ ansible_user }}'
-    mode: '0644'
+    owner: '{{ node_user }}'
+    group: '{{ node_user }}'
+    mode: '0600'
 
 - name: copy tenderseed service file
   become: true
+  become_user: root
   template:
     src: 'tenderseed.service.j2'
     dest: '/etc/systemd/system/tenderseed_{{ chain }}.service'
@@ -34,6 +38,7 @@
 
 - name: start tenderseed service
   become: true
+  become_user: root
   systemd:
     name: 'tenderseed_{{ chain }}'
     state: restarted

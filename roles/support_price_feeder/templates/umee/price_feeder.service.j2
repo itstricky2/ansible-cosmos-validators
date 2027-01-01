@@ -3,7 +3,10 @@ Description={{ chain }} Price Feeder
 After=network-online.target
 
 [Service]
-User={{ ansible_user }}
+User={{ node_user }}
+NoNewPrivileges=true
+ProtectSystem=full
+PrivateTmp=true
 EnvironmentFile=/etc/{{ chain }}_pf.env
 Type=simple
 ExecStart={{ user_dir }}/go/bin/{{ chain }}_price_feeder {{ user_dir }}/.price_feeder/{{ chain }}.toml --skip-provider-check

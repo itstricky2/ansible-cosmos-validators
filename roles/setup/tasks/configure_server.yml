@@ -5,6 +5,9 @@
     state: present
     update_cache: yes
   loop:
+    - acl
+    - iproute2
+    - python3-yaml
     - make
     - build-essential
     - gcc

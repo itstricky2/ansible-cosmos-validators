@@ -1,10 +1,8 @@
 #!/bin/bash
-
-# Constants
-KEY="{{ wallet_key }}"
-PASSPHRASE="{{ wallet_secret }}"
-
-KEY_STATUS=$(echo ${PASSPHRASE} | {{ daemon }} keys show ${KEY} --output json)
-ACCOUNT_ADDRESS=$(echo ${KEY_STATUS} | jq -r ".address")
-
-{{ daemon }} q bank balances ${ACCOUNT_ADDRESS}
+set -euo pipefail
+# Let the CLI's keyring prompt directly on the operator's terminal.
+[[ -t 0 ]] || { echo "An interactive terminal is required" >&2; exit 1; }
+cli={{ wallet_cli | quote }}
+key={{ wallet_key | quote }}
+account=$("$cli" keys show "$key" --address)
+exec "$cli" q bank balances "$account"

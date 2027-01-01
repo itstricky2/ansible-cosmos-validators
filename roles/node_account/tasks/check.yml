@@ -1,0 +1,38 @@
+---
+- name: Require a non-administrative daemon account
+  assert:
+    that:
+      - node_user not in ['root', ansible_user]
+      - node_user is match('^[a-z_][a-z0-9_-]*$')
+      - user_dir is match('^/(home|srv|archive|var/lib)/[A-Za-z0-9_/-]+$')
+      - user_dir != '/home/' ~ ansible_user
+      - not user_dir.startswith('/home/' ~ ansible_user ~ '/')
+      - managed_unit is match('^[A-Za-z0-9_@][A-Za-z0-9_@.-]*$')
+    fail_msg: 'Set up a separate node_user and migrate existing homes offline first.'
+
+- name: Check the runtime account group memberships
+  become: true
+  become_user: root
+  command: 'id -nG {{ node_user }}'
+  changed_when: false
+  register: runtime_groups
+  failed_when: >-
+    runtime_groups.rc != 0 or
+    runtime_groups.stdout.split() | intersect(['root', 'sudo', 'admin', 'wheel', 'docker', 'lxd']) | length > 0
+
+- name: Determine whether a unit already exists
+  become: true
+  become_user: root
+  command: 'systemctl show {{ managed_unit }} -p LoadState --value'
+  register: managed_load
+  changed_when: false
+  failed_when: managed_load.stdout not in ['loaded', 'not-found']
+
+- name: Never replace a service under the wrong identity
+  become: true
+  become_user: root
+  command: 'systemctl show {{ managed_unit }} -p User --value'
+  register: managed_user
+  changed_when: false
+  failed_when: managed_user.rc != 0 or managed_user.stdout != node_user
+  when: managed_load.stdout == 'loaded'
