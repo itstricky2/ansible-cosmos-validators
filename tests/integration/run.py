@@ -6,6 +6,7 @@ import json
 import ssl
 import os
 import shlex
+import shutil
 import socket
 import subprocess
 import sys
@@ -361,6 +362,52 @@ def helpers():
     assert events() == ["alpha restarted", "alpha restarted"]
 
 
+def download():
+    # Use the real Ansible get_url and unarchive modules with a loopback-only TLS origin.
+    (FIX / "get_url.py").unlink()
+    shutil.copyfile("/etc/ssl/certs/ssl-cert-snakeoil.pem",
+                    "/usr/local/share/ca-certificates/disposable-fixture.crt")
+    subprocess.run(["update-ca-certificates"], check=True, stdout=subprocess.DEVNULL)
+    server = FIX / "nginx.conf"
+    put(server, """events {}
+http {
+    access_log off;
+    server {
+        listen 127.0.0.1:18443 ssl;
+        server_name localhost;
+        ssl_certificate /etc/ssl/certs/ssl-cert-snakeoil.pem;
+        ssl_certificate_key /etc/ssl/private/ssl-cert-snakeoil.key;
+        root /tmp/fixture/served;
+    }
+}
+""")
+    subprocess.run(["nginx", "-c", str(server)], check=True)
+    source = FIX / "source"
+    served = FIX / "served"
+    put(source / "build/fixture", "synthetic, never executed")
+    put(source / "data/application.db/db", "fixture")
+    served.mkdir()
+    home = Path("/home/cosmos/alpha")
+    body = (source / "build/fixture").read_bytes()
+    (served / "fixture").write_bytes(body)
+    subprocess.run(["tar", "-C", str(source), "-czf", str(served / "binary.tar.gz"), "build/fixture"], check=True)
+    data = subprocess.check_output(["tar", "-C", str(source), "-cf", "-", "data"])
+    (served / "snapshot.tar.lz4").write_bytes(subprocess.check_output(["lz4", "-c"], input=data))
+    for filename, kind, member in (("fixture", "default", "fixture"), ("binary.tar.gz", "targz", "build/fixture"),
+                                   ("snapshot.tar.lz4", "snapshot", "")):
+        path = served / filename
+        digest = "sha256:" + hashlib.sha256(path.read_bytes()).hexdigest()
+        args = (f"snapshot_checksum={digest}" if kind == "snapshot" else
+                f"binary=https://localhost:18443/{filename} binary_processing={kind} binary_member={member} "
+                f"binary_checksum={digest} verified_binary_checksum={digest}")
+        play("tests/integration/download", args)
+        assert not list(home.glob(".snapshot-*"))
+        path.write_bytes(path.read_bytes() + b"changed")
+        play("tests/integration/download", args, error="Download the snapshot" if kind == "snapshot" else "checksum")
+        assert (home / "go/bin/fixture").read_bytes() == body
+        assert not list(home.glob(".snapshot-*"))
+
+
 def bootstrap():
     for action in ("uri", "command"):
         (FIX / f"{action}.py").symlink_to(Path(__file__).parent / "fixture.py")
@@ -579,6 +626,7 @@ if __name__ == "__main__":
     setup()
     server = HTTPServer(("127.0.0.1", 12257), RPC)
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    suites = {"helpers": helpers, "bootstrap": bootstrap, "migration": migration, "fleet": fleet, "stage": stage, "hotfix": hotfix, "late": late, "support": support,
+    suites = {"helpers": helpers, "download": download, "bootstrap": bootstrap, "migration": migration,
+              "fleet": fleet, "stage": stage, "hotfix": hotfix, "late": late, "support": support,
               "signers": signers, "origin": origin, "patch": lambda: signers(patching=True)}
     suites[sys.argv[1]]()
