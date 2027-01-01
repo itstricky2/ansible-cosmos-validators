@@ -95,9 +95,14 @@ class Node:
             yield
 
     def systemctl(self, verb, *args):
-        prefix = ["sudo", "-n"] if verb in ("start", "stop", "enable") else []
+        prefix = ["sudo", "-n"] if verb in ("start", "stop") else []
         return subprocess.check_output(
             [*prefix, "/usr/bin/systemctl", verb, *args, self.unit], text=True, timeout=180).strip()
+
+    def require_running(self):
+        # Scheduled jobs must never revive a deliberately retired validator.
+        if self.systemctl("is-active") != "active" or self.systemctl("is-enabled") != "enabled":
+            raise RuntimeError("Maintenance requires an active and enabled service")
 
     def stop(self):
         dropins = self.systemctl("show", "-p", "DropInPaths", "--value").split()
@@ -173,7 +178,6 @@ class Node:
         try:
             self.systemctl("start")
             self.wait_healthy()
-            self.systemctl("enable")
         except BaseException:
             self.stop()
             # A trial start may already have advanced the local signing position.
@@ -228,6 +232,7 @@ class Node:
         wasm = self.data / "wasm"
         if wasm.is_dir():
             archives.space(stage, archives.tree_size(wasm))
+        self.require_running()
         self.activate(stage, text, keep_wasm=True)
 
     def recover(self, stage):
@@ -264,6 +269,7 @@ class Node:
                         raise ValueError("Missing external wasm data")
                     if self.cfg["wasm"] == "inside" and not (self.data / "wasm").is_dir():
                         raise ValueError("Missing embedded wasm data")
+                self.require_running()
                 self.stop()
                 state = self.check_state()
                 if action == "prune":

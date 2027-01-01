@@ -69,7 +69,10 @@ The play does not provision that infrastructure.
   retained failed jobs and apply a storage retention policy to old remote versions.
 * All local maintenance commands use a nonblocking lock under the node home's
   `.maintenance` directory. If a job collides, the second one exits without touching
-  the service. Avoid overlapping playbook runs, manual service changes and cron.
+  the service. Prune, resync and snapshot jobs require an active, enabled unit. They
+  cannot enable a retired node. An explicit restore or recovery starts the service
+  after validation and leaves its boot policy alone. Only a successful new installation
+  enables the unit automatically. Avoid overlapping playbook runs, manual changes and cron.
   Schedule lengthy first restores outside production signing windows.
 
 ### If maintenance stops

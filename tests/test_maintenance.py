@@ -118,6 +118,10 @@ class MaintenanceTests(unittest.TestCase):
             if "DropInPaths" in args:
                 return "/fixture/10-maintenance.conf"
             return "inactive"
+        if verb == "enable":
+            raise AssertionError("A maintenance job cannot change boot policy")
+        if verb == "is-enabled":
+            return "enabled"
         if verb == "start":
             self.assertFalse(self.node.block.exists())
         elif verb == "stop":
@@ -290,8 +294,21 @@ class MaintenanceTests(unittest.TestCase):
         self.assertEqual((home / "wasm/code").read_text(), "old")
         self.assertEqual((self.node.data / "application.db").read_text(), "old")
 
+    def test_scheduled_jobs_leave_stopped_or_disabled_nodes_alone(self):
+        for job in ("snapshot", "resync", "prune"):
+            for status, value in (("is-active", "inactive"), ("is-enabled", "disabled")):
+                self.events.clear()
+                self.node.systemctl = lambda verb, *args: value if verb == status else self.systemctl(verb, *args)
+                with (self.subTest(job=job, status=status), patch.object(shutil, "which", return_value="test"),
+                      patch.object(subprocess, "run", side_effect=AssertionError("touched database")),
+                      self.assertRaises(RuntimeError)):
+                    self.job(job, output=self.node.home / "out", prefix="unused")
+                self.assertNotIn("start", self.events)
+                self.assertNotIn("stop", self.events)
+                self.assertFalse(self.node.block.exists())
+
     def test_failed_stop_cannot_publish(self):
-        self.node.systemctl = Mock(side_effect=["/test/10-maintenance.conf", None, "active"])
+        self.node.systemctl = Mock(side_effect=["active", "enabled", "/test/10-maintenance.conf", None, "active"])
         with patch.object(shutil, "which", return_value="test"), patch.object(archives, "publish") as publish:
             with self.assertRaises(RuntimeError):
                 self.job("snapshot", output=self.node.home / "out", prefix="test")

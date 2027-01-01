@@ -69,7 +69,7 @@
         mode: '0440'
         validate: '/usr/sbin/visudo -cf %s'
         content: |
-          {{ node_user }} ALL=(root) NOPASSWD: /usr/bin/systemctl stop {{ cosmovisor_service_name }}, /usr/bin/systemctl start {{ cosmovisor_service_name }}, /usr/bin/systemctl enable {{ cosmovisor_service_name }}
+          {{ node_user }} ALL=(root) NOPASSWD: /usr/bin/systemctl stop {{ cosmovisor_service_name }}, /usr/bin/systemctl start {{ cosmovisor_service_name }}
 
     - name: Load the boot guard before installing jobs
       systemd:

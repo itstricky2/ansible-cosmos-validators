@@ -228,6 +228,11 @@ def support():
     cron = Path("/var/spool/cron/crontabs/cosmos").read_text()
     assert "17 3 * * 1 " in cron and "0 */6 * * * " in cron
     assert Path("/home/cosmos/alpha/.cosmos-ops/cosmos/rpc.json").is_file()
+    policy = Path("/etc/sudoers.d/cosmos-cosmos").read_text()
+    assert "systemctl start cosmovisor-cosmos" in policy and "systemctl stop cosmovisor-cosmos" in policy
+    assert "enable" not in policy and "NOPASSWD: ALL" not in policy
+    guard = Path("/etc/systemd/system/cosmovisor-cosmos.service.d/10-maintenance.conf").read_text()
+    assert "ConditionPathExists=!/home/cosmos/alpha/.gaia/.maintenance/blocked" in guard
 
 
 def origin():
