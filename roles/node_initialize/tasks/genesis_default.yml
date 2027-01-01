@@ -4,3 +4,4 @@
     dest: '{{ user_dir }}/{{ folder }}/config/genesis.json'
     mode: '0644'
     force: true
+    checksum: "{{ ('sha256:' ~ genesis_sha256) if genesis_sha256 is defined else omit }}"

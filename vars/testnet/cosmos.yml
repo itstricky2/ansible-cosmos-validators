@@ -16,4 +16,5 @@ snapshot_url: 'https://snapshots.kjnodes.com/cosmoshub-testnet/snapshot_latest.t
 custom_port_prefix: 122
 minimum_gas_price: '0.005uatom'
 
+upgrade_mode: hotfix
 upgrade_folder: v29.1.0

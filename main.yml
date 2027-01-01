@@ -1,14 +1,40 @@
 - name: Main
   hosts: "{{ target }}"
   gather_facts: false
+  become: true
+  become_user: "{{ node_user }}"
   vars_files:
     - "{{ var_file }}"
   pre_tasks:
+    - name: Verify service ownership before making changes
+      include_role:
+        name: node_account
+        tasks_from: check.yml
+      vars:
+        managed_unit: '{{ cosmovisor_service_name }}'
     # Before node_install, so a refused run leaves the running binary alone too.
     - name: Refuse to overwrite an existing node
       include_role:
         name: node_initialize
         tasks_from: guard.yml
+    - name: Confirm the bootstrap source before installation or reset
+      assert:
+        that:
+          - not (bootstrap_snapshot_required | default(false) | bool) or snapshot_url is defined or bootstrap_from_genesis | default(false) | bool
+          - snapshot_url is not defined or not (bootstrap_from_genesis | default(false) | bool)
+          - snapshot_url is not defined or snapshot_url is match('^https://')
+        fail_msg: >-
+          Provide a current HTTPS snapshot_url for this chain or explicitly set bootstrap_from_genesis=true
+          if the release supports syncing from genesis. Do not choose both.
+
+    - name: Verify required download sources before changing the node
+      uri:
+        url: '{{ item }}'
+        method: HEAD
+        follow_redirects: safe
+        timeout: 20
+      no_log: true
+      loop: "{{ [genesis, addrbook_file | default(''), snapshot_url | default('')] | reject('equalto', '') | list }}"
   roles:
     - node_install
     - node_initialize

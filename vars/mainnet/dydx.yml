@@ -3,11 +3,16 @@ folder: '.dydxprotocol'
 daemon: dydxprotocold
 chain_id: dydx-mainnet-1
 node_version: 'protocol/v8.0.7'
+daemon_version_expected: '8.0.7'
+binary_processing: targz
+binary_member: build/dydxprotocold-v8.0.7-linux-amd64
 binary: https://github.com/dydxprotocol/v4-chain/releases/download/protocol%2Fv8.0.7/dydxprotocold-v8.0.7-linux-amd64.tar.gz
+# SHA-256 measured from the pinned HTTPS release asset
+binary_checksum: 'sha256:58a13abc5e8d9bce0dd244895d4e4356e815ff8eff678652c11ae0933660554b'
 genesis: 'https://snapshots.polkachu.com/genesis/dydx/genesis.json'
 addrbook_file: 'https://snapshots.polkachu.com/addrbook/dydx/addrbook.json'
 seeds: 'ade4d8bc8cbe014af6ebdf3cb7b1e9ad36f412c0@seeds.polkachu.com:23856'
-snapshot_url: 'https://snapshots.polkachu.com/snapshots/dydx/dydx_42343167.tar.lz4'
+bootstrap_snapshot_required: true
 custom_port_prefix: 137
 #minimum_gas_price: '0.0025uband'
 
