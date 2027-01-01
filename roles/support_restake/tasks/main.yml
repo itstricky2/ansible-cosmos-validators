@@ -1,9 +1,17 @@
 ---
-- name: Copy restake json
+- name: Keep the existing restake wallet outside the private daemon home
+  assert:
+    that:
+      - wallet_user not in ['root', node_user]
+      - wallet_home != user_dir
+      - not wallet_home.startswith(user_dir ~ '/')
+
+- name: Update the operator's existing restake checkout
   become: true
+  become_user: '{{ wallet_user }}'
+  no_log: true
+  diff: false
   template:
-    src: 'restake.json'
-    dest: '{{ user_dir }}/restake/src/networks.local.json'
-    owner: '{{ ansible_user }}'
-    group: '{{ ansible_user }}'
-    mode: '0644'
+    src: restake.json
+    dest: '{{ wallet_home }}/restake/src/networks.local.json'
+    mode: '0600'

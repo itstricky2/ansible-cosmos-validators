@@ -28,6 +28,11 @@
   vars:
     managed_unit: '{{ cosmovisor_service_name }}'
 
+- name: Protect unfinished maintenance and recovery data
+  include_role:
+    name: node_initialize
+    tasks_from: check_recovery.yml
+
 - name: Look for the service
   stat:
     path: '/etc/systemd/system/{{ cosmovisor_service_name }}.service'

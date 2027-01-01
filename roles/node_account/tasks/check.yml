@@ -1,38 +1,24 @@
 ---
-- name: Require a non-administrative daemon account
+- name: Validate the unit name and node home before checking systemd
   assert:
     that:
-      - node_user not in ['root', ansible_user]
-      - node_user is match('^[a-z_][a-z0-9_-]*$')
-      - user_dir is match('^/(home|srv|archive|var/lib)/[A-Za-z0-9_/-]+$')
-      - user_dir != '/home/' ~ ansible_user
-      - not user_dir.startswith('/home/' ~ ansible_user ~ '/')
       - managed_unit is match('^[A-Za-z0-9_@][A-Za-z0-9_@.-]*$')
-    fail_msg: 'Set up a separate node_user and migrate existing homes offline first.'
+      - managed_unit == 'horcrux' or folder is match('^[.]?[a-zA-Z0-9_-]+$')
 
-- name: Check the runtime account group memberships
-  become: true
-  become_user: root
-  command: 'id -nG {{ node_user }}'
-  changed_when: false
-  register: runtime_groups
-  failed_when: >-
-    runtime_groups.rc != 0 or
-    runtime_groups.stdout.split() | intersect(['root', 'sudo', 'admin', 'wheel', 'docker', 'lxd']) | length > 0
+- import_tasks: validate.yml
+  vars:
+    account_operation: verify
+    previous_chain: "{{ '' if managed_unit == 'horcrux' else chain }}"
 
-- name: Determine whether a unit already exists
+- name: Never replace a service under the wrong identity or with stale unit paths
   become: true
-  become_user: root
-  command: 'systemctl show {{ managed_unit }} -p LoadState --value'
-  register: managed_load
+  become_user: '{{ node_user }}'
+  script:
+    cmd: >-
+      check_unit.py {{ managed_unit | quote }} {{ node_user | quote }}
+      {{ (user_dir ~ '/' ~ ('.horcrux' if managed_unit == 'horcrux' else folder)) | quote }}
+      {{ ('horcrux' if managed_unit == 'horcrux' else daemon) | quote }}
+      {{ 'install' if allow_new_unit | default(false) | bool else 'existing' }}
+    executable: /usr/bin/python3
+  check_mode: false
   changed_when: false
-  failed_when: managed_load.stdout not in ['loaded', 'not-found']
-
-- name: Never replace a service under the wrong identity
-  become: true
-  become_user: root
-  command: 'systemctl show {{ managed_unit }} -p User --value'
-  register: managed_user
-  changed_when: false
-  failed_when: managed_user.rc != 0 or managed_user.stdout != node_user
-  when: managed_load.stdout == 'loaded'

@@ -1,5 +1,7 @@
 ---
 - import_tasks: ../../horcrux_guard/tasks/inspect.yml
+  vars:
+    allow_new_unit: true
 
 - name: Install from source
   block:

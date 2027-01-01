@@ -1,3 +1,11 @@
+---
+- name: Verify the migrated service before editing its configuration
+  include_role:
+    name: node_account
+    tasks_from: check.yml
+  vars:
+    managed_unit: '{{ cosmovisor_service_name }}'
+
 - name: Update minimum gas price on config file
   lineinfile:
     path: '{{ user_dir }}/{{ folder }}/config/app.toml'
@@ -5,23 +13,32 @@
     line: 'minimum-gas-prices = "{{ minimum_gas_price }}"'
     state: present
   when: minimum_gas_price is defined
+  register: gas_config
 
-- name: Restart cosmovisor service
-  become: true
-  become_user: root
-  systemd:
-    name: '{{ cosmovisor_service_name }}'
-    state: restarted
-    daemon_reload: yes
-    enabled: yes
+- name: Restart only a changed, running node without changing its boot policy
+  when: gas_config.changed
+  block:
+    - name: Check whether the node is active
+      command: 'systemctl is-active {{ cosmovisor_service_name }}'
+      register: running_unit
+      changed_when: false
+      failed_when: running_unit.rc not in [0, 3]
 
-- name: Pause for 10 seconds
-  pause:
-    seconds: 10
+    - name: Restart the active service
+      become: true
+      become_user: root
+      systemd:
+        name: '{{ cosmovisor_service_name }}'
+        state: restarted
+      when: running_unit.stdout == 'active'
 
-- name: Ensure it is running
-  uri:
-    url: 'http://localhost:{{ custom_port_prefix }}61'
-    method: GET
-    status_code: 200
-  ignore_errors: true
+    - name: Wait for RPC on the intended chain
+      uri:
+        url: 'http://127.0.0.1:{{ custom_port_prefix }}57/status'
+      register: gas_status
+      until: >-
+        gas_status.status | default(0) == 200 and
+        gas_status.json.result.node_info.network | default('') == chain_id
+      retries: 30
+      delay: 5
+      when: running_unit.stdout == 'active'

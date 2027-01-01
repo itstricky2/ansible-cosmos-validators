@@ -1,13 +1,6 @@
 ---
 # The node home holds the validator key and the signing state that prevents double-signing.
-- name: Refuse a reset during an unfinished recovery
-  stat:
-    path: '{{ user_dir }}/{{ folder }}/.maintenance/{{ item }}'
-    get_checksum: false
-    get_mime: false
-  loop: [blocked, pending]
-  register: unfinished
-  failed_when: unfinished.stat.exists
+- import_tasks: check_recovery.yml
 
 - name: Look for an existing node
   stat:
@@ -15,9 +8,13 @@
     get_mime: false
     path: '{{ user_dir }}/{{ folder }}/{{ item }}'
   loop:
+    - config/config.toml
     - config/priv_validator_key.json
+    - config/node_key.json
     - data/priv_validator_state.json
     - data/application.db
+    - data/state.db
+    - cosmovisor/current
   loop_control:
     label: '{{ item }}'
   register: existing_node

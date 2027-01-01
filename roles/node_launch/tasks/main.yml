@@ -34,6 +34,13 @@
     group: root
     mode: '0644'
 
+- name: Load the new unit before validating the snapshot restore
+  become: true
+  become_user: root
+  systemd:
+    daemon_reload: true
+  when: snapshot_url is defined
+
 - name: start cosmovisor service
   become: true
   become_user: root

@@ -1,3 +1,11 @@
+---
+- name: Require the correct account for the helper service
+  include_role:
+    name: node_account
+    tasks_from: auxiliary.yml
+  vars:
+    helper_unit: '{{ chain }}_pf'
+
 - name: Install price feeder binary when needed
   include_tasks: 'binary_{{ chain }}.yml'
   when: price_feeder_binary is defined and price_feeder_binary|bool == true

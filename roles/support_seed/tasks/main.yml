@@ -1,3 +1,11 @@
+---
+- name: Require the correct account for the helper service
+  include_role:
+    name: node_account
+    tasks_from: auxiliary.yml
+  vars:
+    helper_unit: 'tenderseed_{{ chain }}'
+
 - name: open p2p port
   become: true
   become_user: root

@@ -4,6 +4,7 @@
     that:
       - wallet_user not in [node_user, 'root']
       - wallet_home != user_dir
+      - not wallet_home.startswith(user_dir ~ '/')
       - wallet_key is defined and wallet_key | length > 0
     fail_msg: 'Set a separate wallet_user, wallet_home and key alias.'
 
