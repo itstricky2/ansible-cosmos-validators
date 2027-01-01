@@ -1,13 +1,7 @@
 ---
 # Downloads a prebuilt binary into go/bin. Shared by node_install and node_upgrade.
 # Uses a fresh folder each time, so chains cannot overwrite each other and no stale file is reused.
-- name: Require the release digest and a supported format before downloading
-  assert:
-    that:
-      - binary_checksum | default('') is match('^sha256:[0-9a-f]{64}$')
-      - binary_processing in ['default', 'zip', 'targz']
-      - binary is match('^https://')
-    fail_msg: 'Pin the exact HTTPS release, SHA-256 digest and format for {{ chain }}.'
+- import_tasks: confirm_release.yml
 
 - name: Install unzip
   become: true

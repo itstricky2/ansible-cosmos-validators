@@ -6,7 +6,8 @@ node_version: v0.0.9
 # The release tag differs from cosmos-sdk/version.Version in the published ELF.
 daemon_version_expected: '0.0.1-174-ga675e1c'
 binary: "https://github.com/sphx-dev/infra-chain/releases/download/v0.0.9/sphx"
-# SHA-256 measured from the pinned HTTPS release asset
+# Observed over HTTPS. Require independent confirmation before deployment (OPERATIONS.md).
+binary_checksum_measured: true
 binary_checksum: 'sha256:385e512a588a5e637b0ba50b4a70e9195b675bbf66b86ee0edb06d20a468ce08'
 binary_processing: default
 genesis: 'https://github.com/sphx-dev/infra-chain/releases/download/v0.0.9/genesis.json'

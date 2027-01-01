@@ -4,13 +4,17 @@ daemon: stabled
 chain_id: stabletestnet_2201-1
 node_version: 'v1.8.0-rc0'
 binary: 'https://stable-data-dist.s3.us-east-1.amazonaws.com/testnet/binary/stabled-1.8.0-rc0-linux-amd64-testnet.tar.gz'
-# SHA-256 measured from the pinned HTTPS release asset
+# Observed over HTTPS. Require independent confirmation before deployment (OPERATIONS.md).
+binary_checksum_measured: true
 binary_checksum: 'sha256:a88622fcd06a18348f6d768b9a9dae16bab30f54e7fedb744c15a960d3c34b53'
 binary_processing: targz
 genesis: 'https://stable-data-dist.s3.us-east-1.amazonaws.com/testnet/configuration/genesis.zip'
 genesis_processing: zip
 seeds: '8c2ede57b763c2976253f880a27c6f85756e1f1b@seed1.testnet.stable.xyz:56656'
-snapshot_url: 'https://stable-data-dist.s3.us-east-1.amazonaws.com/testnet/snapshots/snapshot.tar.lz4'
+# The rolling archive tracks a later testnet release. Use only state compatible with rc0.
+bootstrap_snapshot_required: true
 custom_port_prefix: 148
 
-upgrade_folder: 'v1.8.0-rc1'
+# Separate upgrades at heights 61,689,000 (rc0) and 64,956,000 (rc1).
+# https://www.stable.xyz/docs/en/reference/testnet-version-history
+upgrade_folder: 'v1.8.0-rc0'
