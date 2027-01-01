@@ -69,6 +69,12 @@ class Profiles(unittest.TestCase):
             self.assertTrue(load(f"vars/{path}.yml")["bootstrap_snapshot_required"])
         self.assertIn("daemon_version_expected", load("vars/testnet/sphinx.yml"))
 
+    def test_cosmos_testnet_requires_a_current_operator_selected_source(self):
+        profile = load("vars/testnet/cosmos.yml")
+        self.assertEqual(profile["chain_id"], "provider")
+        self.assertIs(profile.get("bootstrap_snapshot_required"), True)
+        self.assertNotIn("snapshot_url", profile)
+
     def test_versions_are_exact_and_newer_protection_is_separate(self):
         for result in ("v1.2.10", "1.2.1-rc1", "1.2.1+build", "Version: 1.2.1", "", "1.2.1\nnew"):
             self.assertFalse(release_matches(result, "v1.2.1"))

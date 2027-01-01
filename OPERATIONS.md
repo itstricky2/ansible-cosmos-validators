@@ -60,7 +60,7 @@ Set `network` to `mainnet` or `testnet` on every node, including archive and sna
 hosts. A host alias or group selects machines independently of the profile path.
 `vars/testnet/gno.yml` remains reference-only. Its daemon does not use this Cosmovisor flow.
 
-Profiles with unavailable or incompatible snapshots set `bootstrap_snapshot_required: true`.
+Profiles with unavailable, stale or incompatible snapshots set `bootstrap_snapshot_required: true`.
 Provide a trusted HTTPS `snapshot_url` for the exact chain and release. Pin a fixed object
 with `snapshot_checksum` in `sha256:<digest>` format when possible. A rolling URL may
 change between requests. The play downloads once outside the node directory and validates
@@ -71,6 +71,16 @@ height or application compatibility. If the release supports a full sync from ge
 explicitly set `bootstrap_from_genesis=true` instead. Never use that option to skip a
 required chain migration. Keep expiring URLs and credentials out of tracked files and
 command history.
+
+For Cosmos Hub testnet, choose a snapshot explicitly. A January 1, 2027 download
+of the rolling object passed the archive checks but its database ended at
+[block 20,076,701](https://cosmoshub-testnet.rpc.kjnodes.com/block?height=20076701)
+from December 1, 2026. The provider’s RPC was more than 420,000 blocks ahead.
+Before stopping a node, compare the actual database height and block hash with a
+trusted [chain endpoint](https://cosmoshub-testnet.rpc.kjnodes.com/status), confirm
+the required binary and intervening upgrades, and check that peers can serve the
+missing blocks within the maintenance window. HTTP timestamps only date the object.
+Test a restore on a non-signing replica first.
 
 All prebuilt downloads require a SHA-256 pin. Initialization fetches and checks the
 artifact even if a binary with the expected version is already present. Three profiles

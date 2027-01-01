@@ -136,7 +136,9 @@ ansible-playbook main.yml -e "target=<mainnet|testnet>" -e "chain=<chain>"
 
 Use `main.yml` for new nodes. Check the chain profile first. If it sets `bootstrap_snapshot_required`,
 supply a current, trusted HTTPS `snapshot_url` or explicitly choose `bootstrap_from_genesis=true`
-only if the selected version can sync from genesis. The dYdX, Sphinx and Stable profiles require
+only if the selected version can sync from genesis. Cosmos Hub testnet requires this choice too.
+Verify the snapshot's block height against a trusted RPC before scheduling downtime.
+The dYdX, Sphinx and Stable profiles require
 a separately sourced `verified_binary_checksum` before downloading. See the
 [release evidence and migration steps](OPERATIONS.md#bootstrap-and-release-verification).
 

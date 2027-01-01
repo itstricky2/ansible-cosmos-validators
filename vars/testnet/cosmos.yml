@@ -12,7 +12,9 @@ repo: https://github.com/cosmos/gaia
 genesis: 'https://snapshots.kjnodes.com/cosmoshub-testnet/genesis.json'
 addrbook_file: 'https://snapshots.kjnodes.com/cosmoshub-testnet/addrbook.json'
 seeds: '3f472746f46493309650e5a033076689996c8881@cosmoshub-testnet.rpc.kjnodes.com:13459'
-snapshot_url: 'https://snapshots.kjnodes.com/cosmoshub-testnet/snapshot_latest.tar.lz4'
+# The rolling object served on 2027-01-01 contained block 20,076,701 from 2026-12-01.
+# Check the actual height and upgrade history before selecting a snapshot.
+bootstrap_snapshot_required: true
 custom_port_prefix: 122
 minimum_gas_price: '0.005uatom'
 
