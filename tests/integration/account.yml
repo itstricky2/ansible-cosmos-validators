@@ -1,0 +1,19 @@
+---
+- name: Check service account creation in the test container
+  hosts: alpha
+  gather_facts: false
+  become: true
+  pre_tasks:
+    - name: Require a disposable fixture
+      assert:
+        that: lookup('env', 'COSMOS_TEST_CONTAINER') == '1' and ansible_connection == 'local'
+  roles:
+    - node_account
+  tasks:
+    - name: Verify the runtime user can write its own private home
+      become: true
+      become_user: '{{ node_user }}'
+      copy:
+        dest: '{{ user_dir }}/fixture'
+        content: "fixture"
+        mode: '0600'

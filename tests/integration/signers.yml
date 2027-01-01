@@ -1,0 +1,25 @@
+---
+- name: Generate a complete reset candidate in the test container
+  hosts: horcrux_fixture
+  gather_facts: false
+  serial: 1
+  any_errors_fatal: true
+  become: true
+  become_user: cosmos
+  vars:
+    horcrux_reset_config: true
+    horcrux_cosigner_port: 2222
+  tasks:
+    - name: Require a disposable fixture
+      assert:
+        that: lookup('env', 'COSMOS_TEST_CONTAINER') == '1' and ansible_connection == 'local'
+    - include_role:
+        name: horcrux_guard
+        tasks_from: inspect.yml
+    - include_role:
+        name: horcrux_install
+        tasks_from: config.yml
+      vars:
+        horcrux_reset_config: true
+    - include_role:
+        name: horcrux_guard
