@@ -24,3 +24,8 @@ cloudflare_ipv6:
   - '2405:8100::/32'
   - '2a06:98c0::/29'
   - '2c0f:f248::/32'
+
+# Authenticated partner routes always use TLS, even if origin_tls is false.
+origin_tls: false
+origin_certificate: /etc/nginx/tls/origin.crt
+origin_certificate_key: /etc/nginx/tls/origin.key

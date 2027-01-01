@@ -1,6 +1,13 @@
 ---
-- meta: end_play
-  when: enable_priv_validator_laddr == false
+- meta: end_host
+  when: not (enable_priv_validator_laddr | default(false) | bool)
+
+- name: Verify service ownership before making changes
+  include_role:
+    name: node_account
+    tasks_from: check.yml
+  vars:
+    managed_unit: '{{ cosmovisor_service_name }}'
 
 - name: Update priv_validator_laddr in config.toml file
   lineinfile:
@@ -8,21 +15,27 @@
     regexp: '^priv_validator_laddr ='
     line: 'priv_validator_laddr = "tcp://0.0.0.0:22{{ custom_port_prefix }}"'
     state: present
+  register: listener_config
 
-- name: restart node process
-  become: true
-  systemd:
-    name: '{{ cosmovisor_service_name }}'
-    state: restarted
-    daemon_reload: yes
-    enabled: yes
+- name: Restart only the changed sentry and verify it before proceeding
+  when: listener_config.changed
+  block:
+    - name: Restart Cosmovisor
+      become: true
+      become_user: root
+      systemd:
+        name: '{{ cosmovisor_service_name }}'
+        state: restarted
+        daemon_reload: true
+        enabled: true
 
-- name: Pause for 10 seconds
-  pause:
-    seconds: 10
-
-- name: Ensure it is running
-  uri:
-    url: 'http://localhost:{{ custom_port_prefix }}57/abci_info'
-    method: GET
-    status_code: 200
+    - name: Wait for the intended sentry to return
+      uri:
+        url: 'http://127.0.0.1:{{ custom_port_prefix }}57/status'
+      register: sentry
+      until: >-
+        sentry.status | default(0) == 200 and
+        sentry.json.result.node_info.network | default('') == chain_id and
+        sentry.json.result.sync_info.catching_up | default(true) == false
+      retries: 60
+      delay: 5

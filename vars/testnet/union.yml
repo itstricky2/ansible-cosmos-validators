@@ -10,7 +10,7 @@ binary_processing: default
 genesis: 'https://snapshots.polkachu.com/testnet-genesis/union/genesis.json'
 addrbook_file: 'https://snapshots.kjnodes.com/union-testnet/addrbook.json'
 seeds: '3f472746f46493309650e5a033076689996c8881@union-testnet.rpc.kjnodes.com:17159'
-snapshot_url: 'https://snapshots.kjnodes.com/union-testnet/genesis.json'
+bootstrap_snapshot_required: true
 custom_port_prefix: 138
 minimum_gas_price: '0muno'
 

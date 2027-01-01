@@ -1,6 +1,55 @@
 ---
+- name: Verify service ownership before making changes
+  include_role:
+    name: node_account
+    tasks_from: check.yml
+  vars:
+    managed_unit: '{{ cosmovisor_service_name }}'
+
+- name: Validate upgrade intent
+  assert:
+    that:
+      - release_action in ['stage', 'hotfix']
+      - release_action != 'stage' or upgrade_folder is defined
+      - upgrade_folder is not defined or upgrade_folder is match('^[A-Za-z0-9][A-Za-z0-9._+-]*$')
+
+- name: Confirm the planned live release on hotfix targets
+  uri:
+    url: 'http://127.0.0.1:{{ custom_port_prefix }}57/abci_info'
+    timeout: 5
+  register: pre_hotfix
+  failed_when: >-
+    pre_hotfix.status | default(0) != 200 or
+    pre_hotfix.json.result.response.version | default('') != running_version
+  when: release_action == 'hotfix'
+
+- name: Resolve the active Cosmovisor directory before replacing any files
+  stat:
+    path: '{{ user_dir }}/{{ folder }}/cosmovisor/current'
+    follow: false
+  register: active_directory
+
+- name: Never stage over the active directory or replace an unexpected hotfix target
+  assert:
+    that:
+      - active_directory.stat.islnk | default(false)
+      - >-
+        (release_action == 'stage' and active_directory.stat.lnk_source != release_directory)
+        or (release_action == 'hotfix' and
+            ((upgrade_folder is defined and active_directory.stat.lnk_source == release_directory)
+             or (upgrade_folder is not defined and
+                 (active_directory.stat.lnk_source == cosmovisor_root ~ '/genesis' or
+                  active_directory.stat.lnk_source.startswith(cosmovisor_root ~ '/upgrades/')))))
+    fail_msg: 'Check the current symlink and the intended upgrade_mode and upgrade_folder before retrying.'
+
+- name: Refuse to stage through an alias of the active directory
+  command: 'readlink -m {{ release_directory }}/bin'
+  register: resolved_stage
+  changed_when: false
+  failed_when: resolved_stage.rc != 0 or resolved_stage.stdout != release_directory ~ '/bin'
+  when: release_action == 'stage'
+
 - name: Install from source
-  become: false
   when: binary is undefined
   block:
     - name: Clone node repo
@@ -40,77 +89,42 @@
   tags:
     - install_only
 
-# Checked before anything is staged or restarted, so a wrong build never reaches cosmovisor.
-- name: Read the new binary's version
-  command: '{{ user_dir }}/go/bin/{{ daemon }} version'
-  register: daemon_version
-  changed_when: false
+- name: Verify candidate before staging or replacing a binary
+  import_tasks: check_binary.yml
+  tags: [install_only]
+  vars:
+    candidate_path: '{{ user_dir }}/go/bin/{{ daemon }}'
 
-- name: Stop when the version is wrong
-  assert:
-    that: (node_version | regex_replace('^v', '')) in (daemon_version.stdout ~ daemon_version.stderr)
-    fail_msg: >-
-      Expected {{ daemon }} {{ node_version }}, but the new binary reports
-      "{{ (daemon_version.stdout ~ daemon_version.stderr) | trim }}". Nothing was staged or restarted. If this chain
-      reports its version differently, pass -e skip_version_check=true.
-    quiet: true
-  when: not (skip_version_check | default(false) | bool)
-
-- name: Create new directory
+- name: Create the inactive staging directory
   file:
-    path: '{{ item }}'
+    path: '{{ release_directory }}/bin'
     state: directory
     mode: '0755'
-  with_items:
-    - '{{ user_dir }}/{{ folder }}/cosmovisor/upgrades/{{ upgrade_folder }}/bin'
-  when: upgrade_folder is defined
+  when: release_action == 'stage'
 
-- name: copy binary file to cosmovisor upgrade folder
+- name: Install the verified candidate atomically
   copy:
     src: '{{ user_dir }}/go/bin/{{ daemon }}'
-    dest: '{{ user_dir }}/{{ folder }}/cosmovisor/upgrades/{{ upgrade_folder }}/bin'
+    dest: "{{ (release_directory if release_action == 'stage' else active_directory.stat.lnk_source) }}/bin/{{ daemon }}"
     remote_src: true
     mode: '0755'
-  when: upgrade_folder is defined
+    backup: "{{ release_action == 'hotfix' }}"
 
-# Without upgrade_folder this is an in-place replacement. Cosmovisor runs whatever "current" points at, which is
-# genesis only until the first upgrade.
-- name: Find the folder cosmovisor runs from
-  stat:
-    path: '{{ user_dir }}/{{ folder }}/cosmovisor/current'
-    follow: true
-  register: cosmovisor_current
-  when: upgrade_folder is not defined
+- name: Verify the installed file
+  import_tasks: check_binary.yml
+  vars:
+    candidate_path: "{{ (release_directory if release_action == 'stage' else active_directory.stat.lnk_source) }}/bin/{{ daemon }}"
 
-- name: Replace the binary cosmovisor runs
-  copy:
-    src: '{{ user_dir }}/go/bin/{{ daemon }}'
-    dest: "{{ user_dir }}/{{ folder }}/cosmovisor/{{ 'current' if cosmovisor_current.stat.exists else 'genesis' }}/bin/{{ daemon }}"
-    remote_src: true
-    mode: '0755'
-  when: upgrade_folder is not defined
+- name: Activate a hotfix even when an earlier attempt already replaced the file
+  when: release_action == 'hotfix'
+  block:
+    - name: Restart Cosmovisor
+      become: true
+      become_user: root
+      systemd:
+        name: '{{ cosmovisor_service_name }}'
+        state: restarted
+        daemon_reload: true
+        enabled: true
 
-- name: start cosmovisor service
-  become: true
-  systemd:
-    name: '{{ cosmovisor_service_name }}'
-    state: restarted
-    daemon_reload: yes
-    enabled: yes
-  when: upgrade_folder is not defined
-
-# Only the restart path (no upgrade_folder) needs a liveness check. When
-# upgrade_folder is set the binary is merely staged for cosmovisor to pick up
-# at the halt height - the node is not (re)started here, and may legitimately
-# be halted, so probing RPC would always fail.
-- name: Pause for 10 seconds
-  pause:
-    seconds: 10
-  when: upgrade_folder is not defined
-
-- name: Ensure it is running
-  uri:
-    url: 'http://localhost:{{ custom_port_prefix }}57/abci_info'
-    method: GET
-    status_code: 200
-  when: upgrade_folder is not defined
+    - import_tasks: verify_active.yml

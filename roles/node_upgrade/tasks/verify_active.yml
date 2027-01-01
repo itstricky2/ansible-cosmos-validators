@@ -1,0 +1,41 @@
+---
+- name: Check that the managed service is active
+  become: true
+  become_user: root
+  command: 'systemctl is-active {{ cosmovisor_service_name }}'
+  changed_when: false
+
+- name: Wait for RPC on the expected chain
+  uri:
+    url: 'http://127.0.0.1:{{ custom_port_prefix }}57/status'
+    timeout: 5
+  register: started
+  until: >-
+    started.status | default(0) == 200 and
+    started.json.result.node_info.network | default('') == chain_id and
+    started.json.result.sync_info.latest_block_height | default(-1) | int >= 0
+  retries: "{{ [1, (rpc_wait_timeout | default(180) | int) // 5] | max }}"
+  delay: 5
+
+- name: Verify the application serving requests reports the intended release
+  uri:
+    url: 'http://127.0.0.1:{{ custom_port_prefix }}57/abci_info'
+    timeout: 5
+  register: live_app
+  failed_when: >-
+    live_app.status | default(0) != 200 or not
+    (live_app.json.result.response.version | default('') | release_matches(daemon_version_expected | default(node_version)))
+
+- name: Require block progress and a synchronized node before advancing
+  uri:
+    url: 'http://127.0.0.1:{{ custom_port_prefix }}57/status'
+    timeout: 5
+  register: progressed
+  until: >-
+    progressed.status | default(0) == 200 and
+    progressed.json.result.node_info.network | default('') == chain_id and
+    progressed.json.result.sync_info.catching_up | default(true) == false and
+    progressed.json.result.sync_info.latest_block_height | default(0) | int >
+    started.json.result.sync_info.latest_block_height | int
+  retries: "{{ [1, (catch_up_timeout | default(900) | int) // 5] | max }}"
+  delay: 5

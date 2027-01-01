@@ -1,18 +1,12 @@
 - name: Refuse to overwrite an existing node
   import_tasks: guard.yml
 
-- name: Look for a running service
-  stat:
-    path: '/etc/systemd/system/{{ cosmovisor_service_name }}.service'
-  register: existing_service
-
-# Stop first, so the signing state cannot change after it is copied.
-- name: Stop the service before a reset
-  become: true
-  systemd:
-    name: '{{ cosmovisor_service_name }}'
-    state: stopped
-  when: existing_service.stat.exists
+- name: Recheck the current service immediately before reset
+  include_role:
+    name: node_account
+    tasks_from: stop.yml
+  vars:
+    removing_unit: false
 
 - name: Keep the old keys
   import_tasks: backup_keys.yml
@@ -23,7 +17,7 @@
     state: absent
 
 - name: Initialize Node
-  command: '{{ daemon }} init {{ node_name }} --chain-id {{ chain_id }} --home {{ user_dir }}/{{ folder }} {{ custom_init_params }}'
+  command: '{{ user_dir }}/go/bin/{{ daemon }} init {{ node_name }} --chain-id {{ chain_id }} --home {{ user_dir }}/{{ folder }} {{ custom_init_params }}'
   environment:
     PATH: '{{ path }}'
 
@@ -82,13 +76,21 @@
   include_tasks: genesis_targz.yml
   when: genesis_processing is defined and genesis_processing == "targz"
 
+- name: Verify the downloaded genesis belongs to this network before startup
+  command:
+    argv: [jq, '-er', '.chain_id', '{{ user_dir }}/{{ folder }}/config/genesis.json']
+  register: downloaded_genesis
+  changed_when: false
+  failed_when: downloaded_genesis.rc != 0 or downloaded_genesis.stdout != chain_id
+
 - name: Set chain_id
   command: '{{ user_dir }}/go/bin/{{ daemon }} config chain-id {{ chain_id }} --home {{ user_dir }}/{{ folder }}'
   ignore_errors: true
 
-- name: Add service management aliases
+- name: Keep service management aliases with the SSH operator
+  become: false
   blockinfile:
-    path: '{{ user_dir }}/.bash_aliases'
+    path: '~/.bash_aliases'
     create: True
     marker: "# {mark} {{ cosmovisor_service_name }} aliases"
     block: |

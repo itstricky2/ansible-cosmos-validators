@@ -1,8 +1,21 @@
 - name: Horcrux Install
   hosts: '{{ target }}'
   gather_facts: false
+  become: true
+  become_user: "{{ node_user }}"
   # One signer at a time, and stop at the first failure, so the others keep signing.
   serial: 1
   any_errors_fatal: true
   roles:
     - horcrux_install
+
+- name: Validate the cluster after all initially inactive signers have started
+  hosts: '{{ target }}'
+  gather_facts: false
+  any_errors_fatal: true
+  tasks:
+    - name: Verify the new signer cluster
+      include_role:
+        name: horcrux_guard
+      run_once: true
+      when: horcrux_bootstrap | default(false) | bool

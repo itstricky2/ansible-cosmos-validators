@@ -3,7 +3,10 @@ Description={{ chain }} Price Feeder
 After=network-online.target
 
 [Service]
-User={{ ansible_user }}
+User={{ node_user }}
+NoNewPrivileges=true
+ProtectSystem=full
+PrivateTmp=true
 ExecStart={{ user_dir }}/go/bin/{{ chain }}_price_feeder
 Restart=always
 StartLimitInterval=0

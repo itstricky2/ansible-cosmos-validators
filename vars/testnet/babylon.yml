@@ -11,7 +11,7 @@ binary_checksum: "sha256:36232cc1dd88ed00637cff1f49aca1e15663ac1604bde4f515f383e
 genesis: "https://raw.githubusercontent.com/babylonlabs-io/networks/refs/heads/main/bbn-test-6/network-artifacts/genesis.json"
 seeds: "ade4d8bc8cbe014af6ebdf3cb7b1e9ad36f412c0@testnet-seeds.polkachu.com:20656"
 addrbook_file: "https://snapshots.polkachu.com/testnet-addrbook/babylon/addrbook.json"
-snapshot_url: 'https://snapshots.polkachu.com/testnet-snapshots/babylon/babylon_24985.tar.lz4'
+bootstrap_snapshot_required: true
 minimum_gas_price: "0.002ubbn"
 custom_port_prefix: 136
 indexer: "kv"

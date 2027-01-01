@@ -10,7 +10,7 @@
 #   ansible-playbook patch_node.yml -e target=<host|group>
 #   ansible-playbook patch_node.yml -e target=<host|group> -e dry_run=true
 #   ansible-playbook patch_node.yml -e target=<host|group> -e reboot=false
-#   ansible-playbook patch_node.yml -e target=<host|group> -e patch_serial='[1,3,"100%"]'
+#   Each host must pass the health checks before another is patched.
 
 - name: Plan OS patch upgrade
   hosts: '{{ target }}'
@@ -65,7 +65,7 @@
       debug:
         msg:
           - "OS PATCH PLAN{{ '  [DRY RUN - nothing will change]' if (dry_run | default(false) | bool) else '' }}"
-          - "WILL PATCH ({{ plan_patch | length }}): {{ plan_patch | join(', ') or 'none' }}  [batches per patch_serial={{ patch_serial | default([1, '100%']) }}]"
+          - "WILL PATCH ({{ plan_patch | length }}): {{ plan_patch | join(', ') or 'none' }}  [one host at a time]"
           - "reboot when required: {{ reboot | default(true) | bool }}"
           - "nothing to do: {{ ansible_play_hosts | difference(plan_patch) | join(', ') or 'none' }}"
           - "UNREACHABLE (not checked): {{ plan_unreachable | join(', ') or 'none' }}"
@@ -97,7 +97,7 @@
   hosts: patch_targets
   become: true
   gather_facts: false
-  serial: "{{ patch_serial | default([1, '100%']) }}"
+  serial: 1
   max_fail_percentage: 0
   any_errors_fatal: true
   vars:
@@ -197,6 +197,18 @@
           - "ufw active: {{ ufw_was_active }}, clock synced: {{ ntp_was_synced }}"
           - "already-failed units (ignored): {{ failed_units_before | join(', ') or 'none' }}"
           - "chain RPC ports with peers: {{ chains_with_peers | join(', ') or 'none' }}"
+
+    - name: Identify signers even when included through another inventory group
+      set_fact:
+        patching_signer: >-
+          {{ type | default('') == 'horcrux' or
+             group_names | select('match', '^horcrux') | list | length > 0 or
+             'horcrux.service' in ansible_facts.services }}
+
+    - name: Require healthy peers before patching a signer
+      include_role:
+        name: horcrux_guard
+      when: patching_signer
 
     - name: Apply package upgrades
       apt:
@@ -310,6 +322,11 @@
       retries: 12
       delay: 10
       loop: '{{ chains_with_peers }}'
+
+    - name: Require the returning signer to rejoin before the next host
+      include_role:
+        name: horcrux_guard
+      when: patching_signer
 
     - name: Remove unused packages (old kernels)
       apt:

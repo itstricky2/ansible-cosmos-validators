@@ -1,0 +1,26 @@
+---
+- name: Validate the unit name and node home before checking systemd
+  assert:
+    that:
+      - managed_unit is match('^[A-Za-z0-9_@][A-Za-z0-9_@.-]*$')
+      - managed_unit == 'horcrux' or folder is match('^[.]?[a-zA-Z0-9_-]+$')
+
+- import_tasks: validate.yml
+  vars:
+    account_operation: verify
+    previous_chain: "{{ '' if managed_unit == 'horcrux' else chain }}"
+
+- name: Never replace a service under the wrong identity or with stale unit paths
+  become: true
+  become_user: '{{ node_user }}'
+  script:
+    cmd: >-
+      check_unit.py {{ managed_unit | quote }} {{ node_user | quote }}
+      {{ (user_dir ~ '/' ~ ('.horcrux' if managed_unit == 'horcrux' else folder)) | quote }}
+      {{ ('horcrux' if managed_unit == 'horcrux' else daemon) | quote }}
+      {{ 'install' if allow_new_unit | default(false) | bool else
+         ('remove' if removing_unit | default(false) | bool else 'existing') }}
+    executable: /usr/bin/python3
+  register: checked_service
+  check_mode: false
+  changed_when: false

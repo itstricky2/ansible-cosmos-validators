@@ -1,0 +1,9 @@
+---
+- name: Remove only this run's temporary download
+  file:
+    path: '{{ downloaded_snapshot.path }}'
+    state: absent
+  when:
+    - downloaded_snapshot.path is defined
+    - downloaded_snapshot.path | dirname == user_dir
+    - (downloaded_snapshot.path | basename).startswith('.snapshot-')

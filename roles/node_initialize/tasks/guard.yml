@@ -1,12 +1,20 @@
 ---
 # The node home holds the validator key and the signing state that prevents double-signing.
+- import_tasks: check_recovery.yml
+
 - name: Look for an existing node
   stat:
+    get_checksum: false
+    get_mime: false
     path: '{{ user_dir }}/{{ folder }}/{{ item }}'
   loop:
+    - config/config.toml
     - config/priv_validator_key.json
+    - config/node_key.json
     - data/priv_validator_state.json
     - data/application.db
+    - data/state.db
+    - cosmovisor/current
   loop_control:
     label: '{{ item }}'
   register: existing_node

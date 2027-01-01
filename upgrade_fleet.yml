@@ -8,29 +8,54 @@
 - name: Verify chain readiness across the fleet
   hosts: "{{ target | default('mainnet,testnet,relayer,archive,snapshot') }}"
   gather_facts: false
+  become: true
+  become_user: "{{ node_user }}"
+  any_errors_fatal: true
   pre_tasks:
     - name: Require chain to be specified
       assert:
         that: chain is defined
         fail_msg: 'Pass -e chain=<chain>. Do not pass -e network=... (resolved per host from inventory).'
 
-    # Per-host include_vars (not play-level vars_files): a host whose resolved
-    # network has no vars file for this chain is reported, not fatal.
-    - name: Load chain vars for this host's resolved network
+    - name: Resolve the profile from the host network, independently of the host pattern
+      assert:
+        that:
+          - network | default('') in ['mainnet', 'testnet']
+          - chain is match('^[a-zA-Z0-9_-]+$')
+        fail_msg: 'Define network per host and pass a chain profile name.'
+
+    - name: Look for an optional profile on the controller
       set_fact:
-        chain_vars_missing: false
-    - block:
-        - include_vars: '{{ var_file }}'
-      rescue:
-        - set_fact:
-            chain_vars_missing: true
+        profile_path: "{{ playbook_dir }}/vars/{{ network }}/{{ chain }}.yml"
+
+    - name: Only a genuinely absent profile is optional
+      set_fact:
+        chain_vars_missing: "{{ not (profile_path is file) }}"
+
+    - name: Load the selected profile (parse errors must stop the run)
+      include_vars: '{{ profile_path }}'
+      when: not chain_vars_missing
+
+    - name: Validate required upgrade fields
+      assert:
+        that:
+          - chain_id | length > 0
+          - node_version | length > 0
+          - daemon | length > 0
+          - folder | length > 0
+          - custom_port_prefix | int > 0
+          - chain != 'gno'
+          - upgrade_mode | default('stage') in ['stage', 'hotfix']
+          - upgrade_folder is not defined or upgrade_folder is match('^[A-Za-z0-9][A-Za-z0-9._+-]*$')
+        fail_msg: 'The profile is incomplete or does not support Cosmovisor.'
+      when: not chain_vars_missing
 
     - name: Normalise mode flag
       set_fact:
         late_mode: "{{ late | default(false) | bool }}"
 
   roles:
-    # STAGE: live-node + chain-id checks. Skipped in LATE mode (node not serving).
+    # Regular runs verify the live service. A halted LATE target may be offline.
     - role: node_service_check
       when: not chain_vars_missing and not late_mode
 
@@ -41,9 +66,9 @@
       block:
         - name: Require upgrade_folder to be set for this chain
           assert:
-            that: upgrade_folder is defined
+            that: upgrade_folder is defined and upgrade_mode | default('stage') == 'stage'
             fail_msg: >-
-              {{ chain }} has no upgrade_folder in vars/{{ network }}/{{ chain }}.yml -
+              {{ chain }} needs a scheduled upgrade folder in {{ profile_path }} -
               nothing to flip to in late mode.
 
         - name: Resolve expected on-chain upgrade name
@@ -53,6 +78,8 @@
         - name: Stat staged upgrade binary
           stat:
             path: '{{ user_dir }}/{{ folder }}/cosmovisor/upgrades/{{ upgrade_folder }}/bin/{{ daemon }}'
+            get_checksum: false
+            get_mime: false
           register: staged_bin
 
         - name: Read data/upgrade-info.json
@@ -61,11 +88,33 @@
           register: upgrade_info_raw
           failed_when: false
 
+        - name: Verify current is a managed symlink
+          stat:
+            path: '{{ user_dir }}/{{ folder }}/cosmovisor/current'
+            follow: false
+          register: current_stat
+
         - name: Read current cosmovisor symlink target
-          command: 'readlink {{ user_dir }}/{{ folder }}/cosmovisor/current'
+          command: 'readlink -f {{ user_dir }}/{{ folder }}/cosmovisor/current'
           register: current_link
           changed_when: false
           failed_when: false
+
+        - name: Verify service identity before inspecting a staged executable
+          include_role:
+            name: node_account
+            tasks_from: check.yml
+          vars:
+            managed_unit: '{{ cosmovisor_service_name }}'
+          when: staged_bin.stat.exists
+
+        - name: Confirm a measured staged release before executing even the version command
+          include_role:
+            name: node_install
+            tasks_from: verify_existing.yml
+          vars:
+            candidate_path: '{{ user_dir }}/{{ folder }}/cosmovisor/upgrades/{{ upgrade_folder }}/bin/{{ daemon }}'
+          when: staged_bin.stat.exists and binary_checksum_measured | default(false) | bool
 
         - name: Get staged binary version
           command: '{{ user_dir }}/{{ folder }}/cosmovisor/upgrades/{{ upgrade_folder }}/bin/{{ daemon }} version'
@@ -84,21 +133,66 @@
           set_fact:
             staged_bin_ok: >-
               {{ staged_bin.stat.exists and staged_version.rc | default(1) == 0 and
-                 (node_version | regex_replace('^v', '')) in (staged_version.stdout | default('')) }}
+                 (staged_version.stdout | default('') | release_matches(daemon_version_expected | default(node_version))) }}
             upgrade_info_matches: >-
-              {{ (upgrade_info.name | default('')) == expected_upgrade_name }}
+              {{ (upgrade_info.name | default('')) == expected_upgrade_name and
+                 (upgrade_info.height | default(0) | string) is match('^[1-9][0-9]*$') }}
             already_switched: >-
-              {{ (current_link.stdout | default('') | basename) == upgrade_folder }}
+              {{ current_link.rc == 0 and current_link.stdout ==
+                 user_dir ~ '/' ~ folder ~ '/cosmovisor/upgrades/' ~ upgrade_folder }}
 
-        # The binary being staged is NOT required - if it is missing, Play 2
-        # builds it (node_upgrade) before flipping. Eligibility is just: this
-        # host halted for the expected upgrade, and not switched already.
+        - name: Require a known Cosmovisor source before a late switch
+          assert:
+            that:
+              - current_stat.stat.islnk | default(false)
+              - current_link.rc == 0
+              - >-
+                current_link.stdout == root ~ '/genesis' or
+                current_link.stdout.startswith(root ~ '/upgrades/')
+          vars:
+            root: '{{ user_dir }}/{{ folder }}/cosmovisor'
+          when: upgrade_info_matches or already_switched
+
+        - name: Verify the on-disk chain before a late switch
+          command:
+            argv: ['jq', '-er', '.chain_id', '{{ user_dir }}/{{ folder }}/config/genesis.json']
+          register: disk_chain
+          failed_when: disk_chain.rc != 0 or disk_chain.stdout != chain_id
+          changed_when: false
+          when: upgrade_info_matches or already_switched
+
+        - name: Check an existing switch before calling it complete
+          when: already_switched
+          block:
+            - name: Require the expected staged binary and halt record
+              assert:
+                that: staged_bin_ok and upgrade_info_matches
+                fail_msg: 'Partial or unexpected switch. Reconcile the active release and halt record before continuing.'
+
+            - name: Read the applied marker
+              slurp:
+                src: '{{ user_dir }}/{{ folder }}/cosmovisor/current/upgrade-info.json'
+              register: applied_info
+
+            - name: Require the same upgrade name and height
+              assert:
+                that:
+                  - marker.name == expected_upgrade_name
+                  - marker.height | string == upgrade_info.height | string
+                fail_msg: 'Incomplete activation. Reconcile the marker before proceeding.'
+              vars:
+                marker: "{{ applied_info.content | b64decode | from_json }}"
+
+            - name: Verify the running application, chain and block progress
+              include_role:
+                name: node_upgrade
+                tasks_from: verify_active.yml
+
         - name: Determine LATE upgrade eligibility
           set_fact:
             needs_stage: '{{ not staged_bin_ok }}'
-            chain_upgrade_eligible: >-
-              {{ upgrade_info_matches and not already_switched }}
-            already_up_to_date: '{{ already_switched }}'
+            chain_upgrade_eligible: '{{ upgrade_info_matches and not already_switched }}'
+            already_up_to_date: '{{ already_switched and staged_bin_ok and upgrade_info_matches }}'
 
     - name: Default eligibility facts when chain vars are missing
       set_fact:
@@ -129,6 +223,10 @@
         plan_upgrade: >-
           {% set out = [] %}{% for h in ansible_play_hosts %}{% if (hostvars[h].chain_upgrade_eligible | default(false) | bool)
           and not (hostvars[h].already_up_to_date | default(false) | bool) %}{% set _ = out.append(h) %}{% endif %}{% endfor %}{{ out }}
+        plan_hotfix: >-
+          {% set out = [] %}{% for h in ansible_play_hosts %}{% if hostvars[h].chain_upgrade_eligible | default(false)
+          and not hostvars[h].already_up_to_date | default(false)
+          and hostvars[h].release_intent | default('') == 'hotfix' %}{% set _ = out.append(h) %}{% endif %}{% endfor %}{{ out }}
         plan_up_to_date: >-
           {% set out = [] %}{% for h in ansible_play_hosts %}{% if hostvars[h].already_up_to_date | default(false) | bool
           %}{% set _ = out.append(h) %}{% endif %}{% endfor %}{{ out }}
@@ -141,13 +239,20 @@
     - name: Report fleet upgrade plan
       debug:
         msg:
-          - "FLEET UPGRADE PLAN: {{ chain }} ({{ 'late' if late_mode else 'stage' }} mode){{ '  [DRY RUN - nothing will change]' if (dry_run | default(false) | bool) else '' }}"
+          - "FLEET UPGRADE PLAN: {{ chain }} ({{ 'late' if late_mode else 'profile' }} mode){{ '  [DRY RUN - nothing will change]' if (dry_run | default(false) | bool) else '' }}"
           - "WILL UPGRADE ({{ plan_upgrade | length }}): {{ (plan_upgrade[0] ~ ' (canary)' ~ ((', then ' ~ (plan_upgrade[1:] | join(', '))) if plan_upgrade | length > 1 else ''))
-               if plan_upgrade | length > 0 else 'none' }}{{ '  [batches per upgrade_serial=' ~ upgrade_serial ~ ']' if upgrade_serial is defined else '' }}"
+               if plan_upgrade | length > 0 else 'none' }}  [one host at a time]"
+          - "hotfix (replace active binary and restart): {{ plan_hotfix | join(', ') or 'none' }}"
           - "already up to date: {{ plan_up_to_date | join(', ') or 'none' }}"
           - "not eligible: {{ ansible_play_hosts | difference(plan_upgrade + plan_up_to_date + plan_no_vars) | join(', ') or 'none' }}"
           - "no {{ chain }} vars for host's network: {{ plan_no_vars | join(', ') or 'none' }}"
           - "UNREACHABLE (not checked): {{ plan_unreachable | join(', ') or 'none' }}"
+      run_once: true
+
+    - name: Warn if no node could be assessed for upgrade
+      debug:
+        msg: 'WARNING - no eligible or current nodes. Verify the profile, network, service and chain ID.'
+      when: plan_upgrade | length + plan_up_to_date | length == 0
       run_once: true
 
     - name: Confirm before applying
@@ -165,14 +270,13 @@
         not (dry_run | default(false) | bool) and
         plan_upgrade | length > 0
 
-    # Broadcast the one confirmation answer to every host so Play 2 gates per-host
-    # (avoids any_errors_fatal aborting on unrelated SSH failures). dry_run implies yes.
+    # Broadcast the single confirmation to every host. Dry runs never apply.
     - name: Record confirmation for every host
       set_fact:
         operator_confirmed: >-
           {{ auto_confirm | default(false) | bool or
              dry_run | default(false) | bool or
-             op_confirm.user_input | default('yes') == 'yes' }}
+             op_confirm.user_input | default('') == 'yes' }}
       delegate_to: '{{ item }}'
       delegate_facts: true
       loop: '{{ ansible_play_hosts }}'
@@ -189,18 +293,15 @@
 
 - name: Apply chain upgrade to verified hosts
   hosts: fleet_upgrade_targets
-  serial: "{{ upgrade_serial | default([1, '100%']) }}"
+  serial: 1
   max_fail_percentage: 0
   any_errors_fatal: true
   gather_facts: false
+  become: true
+  become_user: "{{ node_user }}"
   tasks:
-    # Per-host include_vars again (see Play 1); ineligible hosts end_host below.
-    - block:
-        - include_vars: '{{ var_file }}'
-      rescue:
-        - debug:
-            msg: 'No {{ chain }} vars for network={{ network }} on {{ inventory_hostname }} - skipping.'
-
+    # include_vars and set_fact in play 1 persist as host variables. Do not
+    # reload potentially different files after the plan has been confirmed.
     - name: Abort (operator declined confirmation)
       meta: end_play
       run_once: true
@@ -212,33 +313,9 @@
         not chain_upgrade_eligible or already_up_to_date or
         (dry_run | default(false) | bool)
 
-    # -------- STAGE mode --------
-    - name: Stage upgrade (build/place binary)
+    - name: Stage a scheduled upgrade or activate an explicit hotfix
       include_role:
         name: node_upgrade
-      when: not (late | default(false) | bool)
-
-    - name: Verify staged binary matches target version
-      command: >-
-        {{ user_dir }}/{{ folder }}/cosmovisor/upgrades/{{ upgrade_folder }}/bin/{{ daemon }} version
-      register: staged_check
-      changed_when: false
-      when: not (late | default(false) | bool) and upgrade_folder is defined
-
-    - name: Verify running binary matches target version (no upgrade_folder)
-      command: '{{ user_dir }}/{{ folder }}/cosmovisor/current/bin/{{ daemon }} version'
-      register: running_check
-      changed_when: false
-      when: not (late | default(false) | bool) and upgrade_folder is not defined
-
-    - name: Assert STAGE version matches expected
-      assert:
-        that: >-
-          (node_version | regex_replace('^v', '')) in
-          (staged_check.stdout | default(running_check.stdout) | default(''))
-        fail_msg: >-
-          STAGE version mismatch on {{ inventory_hostname }}: expected {{ node_version }},
-          got {{ staged_check.stdout | default(running_check.stdout) | default('n/a') }}
       when: not (late | default(false) | bool)
 
     # -------- LATE mode --------
@@ -250,31 +327,38 @@
             name: node_upgrade
           when: needs_stage | default(true)
 
-        - name: Re-verify staged binary matches target version
-          command: >-
-            {{ user_dir }}/{{ folder }}/cosmovisor/upgrades/{{ upgrade_folder }}/bin/{{ daemon }} version
-          register: staged_recheck
-          changed_when: false
+        - name: Verify the exact binary at the point of activation
+          include_role:
+            name: node_upgrade
+            tasks_from: check_binary.yml
+          vars:
+            candidate_path: '{{ user_dir }}/{{ folder }}/cosmovisor/upgrades/{{ upgrade_folder }}/bin/{{ daemon }}'
 
-        - name: Assert staged binary is the target version
-          assert:
-            that: "(node_version | regex_replace('^v', '')) in staged_recheck.stdout"
-            fail_msg: >-
-              Staged binary on {{ inventory_hostname }} is {{ staged_recheck.stdout }},
-              expected {{ node_version }} - not flipping current.
+        - name: Refuse drift since the plan was confirmed
+          command: 'readlink -f {{ user_dir }}/{{ folder }}/cosmovisor/current'
+          register: latest_link
+          changed_when: false
+          failed_when: latest_link.rc != current_link.rc or latest_link.stdout != current_link.stdout
+
+        - name: Re-read the halt record
+          slurp:
+            src: '{{ user_dir }}/{{ folder }}/data/upgrade-info.json'
+          register: current_halt
+          failed_when: current_halt.content != upgrade_info_raw.content
+
+        - name: Verify unit ownership before switching a pre-staged node
+          include_role:
+            name: node_account
+            tasks_from: check.yml
+          vars:
+            managed_unit: '{{ cosmovisor_service_name }}'
 
         - name: Stop cosmovisor service
           become: true
+          become_user: root
           systemd:
             name: '{{ cosmovisor_service_name }}'
             state: stopped
-
-        - name: Point cosmovisor/current at the staged upgrade
-          file:
-            src: '{{ user_dir }}/{{ folder }}/cosmovisor/upgrades/{{ upgrade_folder }}'
-            dest: '{{ user_dir }}/{{ folder }}/cosmovisor/current'
-            state: link
-            force: true
 
         - name: Record the applied upgrade (prevents re-trigger on next boot)
           copy:
@@ -283,44 +367,29 @@
             remote_src: true
             mode: '0644'
 
+        - name: Verify the installed marker before switching the active release
+          slurp:
+            src: '{{ user_dir }}/{{ folder }}/cosmovisor/upgrades/{{ upgrade_folder }}/upgrade-info.json'
+          register: installed_marker
+          failed_when: installed_marker.content | default('') != current_halt.content
+
+        - name: Point cosmovisor/current at the staged upgrade
+          file:
+            src: '{{ user_dir }}/{{ folder }}/cosmovisor/upgrades/{{ upgrade_folder }}'
+            dest: '{{ user_dir }}/{{ folder }}/cosmovisor/current'
+            state: link
+            force: true
+
         - name: Start cosmovisor service
           become: true
+          become_user: root
           systemd:
             name: '{{ cosmovisor_service_name }}'
             state: started
             daemon_reload: true
             enabled: true
 
-        - name: Wait for RPC to come up
-          wait_for:
-            port: '{{ custom_port_prefix }}57'
-            host: 127.0.0.1
-            timeout: "{{ rpc_wait_timeout | default(180) }}"
-
-        - name: Verify running binary matches target version
-          command: '{{ user_dir }}/{{ folder }}/cosmovisor/current/bin/{{ daemon }} version'
-          register: post_activate_version
-          changed_when: false
-
-        - name: Assert LATE version matches expected
-          assert:
-            that: "(node_version | regex_replace('^v', '')) in post_activate_version.stdout"
-            fail_msg: >-
-              LATE version mismatch on {{ inventory_hostname }}:
-              expected {{ node_version }}, got {{ post_activate_version.stdout }}
-
-        - name: Query post-activation sync status
-          uri:
-            url: 'http://127.0.0.1:{{ custom_port_prefix }}57/status'
-            method: GET
-            return_content: true
-          register: post_status
-          failed_when: false
-
-        - name: Report post-activation state
-          debug:
-            msg: >-
-              {{ inventory_hostname }}: {{ post_activate_version.stdout_lines[0] | default('?') }},
-              chain-id {{ post_status.json.result.node_info.network | default('n/a') }},
-              height {{ post_status.json.result.sync_info.latest_block_height | default('n/a') }},
-              catching_up {{ post_status.json.result.sync_info.catching_up | default('n/a') }}
+        - name: Gate the next host on live chain health and block progress
+          include_role:
+            name: node_upgrade
+            tasks_from: verify_active.yml

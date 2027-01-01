@@ -9,8 +9,12 @@ Description={{ chain }} Tenderduty
 After=network-online.target
 
 [Service]
-User={{ ansible_user }}
-ExecStart={{ user_dir }}/go/bin/tenderduty  -p {{ pagerduty_key }} -c {{ key }}  -u http://{{ target_ip }}:{{ custom_port_prefix }}57 {{ threshold }}
+User={{ node_user }}
+NoNewPrivileges=true
+ProtectSystem=full
+PrivateTmp=true
+EnvironmentFile=/etc/tenderduty_{{ chain }}.env
+ExecStart={{ user_dir }}/go/bin/tenderduty -p ${PAGERDUTY_KEY} -c ${TENDERDUTY_KEY} -u http://{{ target_ip }}:{{ custom_port_prefix }}57 {{ threshold }}
 Restart=always
 RestartSec=3
 

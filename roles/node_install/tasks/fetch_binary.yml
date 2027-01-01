@@ -1,13 +1,11 @@
 ---
 # Downloads a prebuilt binary into go/bin. Shared by node_install and node_upgrade.
 # Uses a fresh folder each time, so chains cannot overwrite each other and no stale file is reused.
-- name: Warn when the binary has no checksum
-  debug:
-    msg: 'WARNING: {{ chain }} has no binary_checksum, so the download cannot be verified.'
-  when: binary_checksum is not defined
+- import_tasks: confirm_release.yml
 
 - name: Install unzip
   become: true
+  become_user: root
   apt:
     name: unzip
     state: present
@@ -25,7 +23,7 @@
       get_url:
         url: '{{ binary }}'
         dest: "{{ binary_tmp.path }}/{{ binary_file }}"
-        checksum: '{{ binary_checksum | default(omit) }}'
+        checksum: '{{ binary_checksum }}'
         mode: '0600'
 
     - name: Unpack binary
@@ -34,6 +32,12 @@
         dest: '{{ binary_tmp.path }}'
         remote_src: true
       when: binary_processing != 'default'
+
+    - name: Verify the executable before copying a measured release
+      include_tasks: check_executable.yml
+      vars:
+        candidate_path: '{{ binary_tmp.path }}/{{ binary_member | default(daemon) }}'
+      when: binary_checksum_measured | default(false) | bool
 
     - name: Ensure go/bin exists
       file:
@@ -44,7 +48,7 @@
     - name: Copy binary
       copy:
         remote_src: true
-        src: '{{ binary_tmp.path }}/{{ daemon }}'
+        src: '{{ binary_tmp.path }}/{{ binary_member | default(daemon) }}'
         dest: '{{ user_dir }}/go/bin/{{ daemon }}'
         mode: '0755'
   vars:

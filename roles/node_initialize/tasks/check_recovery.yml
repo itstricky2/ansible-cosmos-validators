@@ -1,0 +1,9 @@
+---
+- name: Refuse a reset or removal during an unfinished recovery
+  stat:
+    path: '{{ user_dir }}/{{ folder }}/.maintenance/{{ item }}'
+    get_checksum: false
+    get_mime: false
+  loop: [blocked, pending]
+  register: unfinished
+  failed_when: unfinished.stat.exists

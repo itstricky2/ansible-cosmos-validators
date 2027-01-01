@@ -1,0 +1,21 @@
+---
+- name: Separate SSH administration from the service account
+  assert:
+    that:
+      - node_user is match('^[a-z_][a-z0-9_-]*$')
+      - node_user not in ['root', ansible_user]
+      - user_dir is match('^/(home|srv|archive|var/lib)(/[A-Za-z0-9_-]+)+$')
+      - user_dir != '/home/' ~ ansible_user
+      - not user_dir.startswith('/home/' ~ ansible_user ~ '/')
+    fail_msg: 'Set up a separate node_user and private user_dir. Use a dedicated node_user and migrate existing homes offline first.'
+
+- name: Check the account, home and previous operator schedules without modifying them
+  become: true
+  become_user: root
+  script:
+    cmd: >-
+      check_account.py {{ node_user | quote }} {{ user_dir | quote }} {{ ansible_user | quote }}
+      {{ account_operation | quote }} {{ previous_chain | default('') | quote }}
+    executable: /usr/bin/python3
+  changed_when: false
+  check_mode: false

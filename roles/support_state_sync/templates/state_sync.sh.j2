@@ -1,27 +1,3 @@
 #!/bin/bash
 set -euo pipefail
-
-{% if chain_network == 'testnet' %}
-SNAP_RPC="https://{{ chain }}-testnet-rpc.polkachu.com:443"
-{% else %}
-SNAP_RPC="https://{{ chain }}-rpc.polkachu.com:443"
-{% endif %}
-
-LATEST_HEIGHT=$(curl -fsS "$SNAP_RPC/block" | jq -r .result.block.header.height)
-# Bash runs commands hidden in a value it does arithmetic on, so accept digits only from the remote server.
-if ! [[ $LATEST_HEIGHT =~ ^[1-9][0-9]{3,17}$ ]]; then
-  echo "$SNAP_RPC gave no valid block height. The config was not changed." >&2
-  exit 1
-fi
-BLOCK_HEIGHT=$((LATEST_HEIGHT - 2000))
-TRUST_HASH=$(curl -fsS "$SNAP_RPC/block?height=$BLOCK_HEIGHT" | jq -r .result.block_id.hash)
-
-if ! [[ $TRUST_HASH =~ ^[0-9A-Fa-f]{64}$ ]]; then
-  echo "$SNAP_RPC gave no trust hash for height $BLOCK_HEIGHT. The config was not changed." >&2
-  exit 1
-fi
-
-sed -i.bak -E "s|^(enable[[:space:]]+=[[:space:]]+).*$|\1true| ; \
-s|^(rpc_servers[[:space:]]+=[[:space:]]+).*$|\1\"$SNAP_RPC,$SNAP_RPC\"| ; \
-s|^(trust_height[[:space:]]+=[[:space:]]+).*$|\1$BLOCK_HEIGHT| ; \
-s|^(trust_hash[[:space:]]+=[[:space:]]+).*$|\1\"$TRUST_HASH\"|" {{ user_dir }}/{{ folder }}/config/config.toml
+exec /usr/bin/python3 {{ (maintenance_dir ~ '/maintenance.py') | quote }} sync

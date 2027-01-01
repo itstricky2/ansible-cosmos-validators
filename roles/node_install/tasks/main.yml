@@ -1,24 +1,17 @@
 ---
-- name: Display all variables/facts known for a host
+- name: Report only non-sensitive deployment details
   debug:
-    var: hostvars[inventory_hostname]
-  # Prints secrets from the inventory, so it only runs with --tags debug.
+    msg: '{{ chain }} ({{ chain_id }}), daemon {{ daemon }}, target {{ node_version }}'
   tags: [never, debug]
 
-- name: Get installed {{ daemon }} version
+- name: Check a source-built daemon before deciding whether to rebuild
   command: "{{ user_dir }}/go/bin/{{ daemon }} version"
   register: binary_installed_version
   changed_when: false
   failed_when: false
-
-- name: Determine if {{ daemon }} install is needed
-  set_fact:
-    binary_install_needed: >-
-      {{ binary_installed_version.rc != 0 or
-         binary_installed_version['stdout_lines'][0] != node_version }}
+  when: binary is undefined
 
 - name: Install from source
-  become: false
   block:
     - name: Clone node repo
       git:
@@ -46,12 +39,20 @@
         PATH: '{{ path }}'
         GOPATH: '{{ user_dir }}/go'
       when: make_overwrite is defined
-  when: 
-    - binary is undefined
-    - binary_install_needed
-
-- name: download pre-installed binary
-  import_tasks: fetch_binary.yml
   when:
-    - binary is defined
-    - binary_install_needed
+    - binary is undefined
+    - >-
+      binary_installed_version.rc != 0 or
+      not (binary_installed_version.stdout | release_matches(daemon_version_expected | default(node_version)))
+
+# Never execute a pre-existing file based on its self-reported version alone.
+- name: Fetch and checksum the prebuilt binary before initialization
+  import_tasks: fetch_binary.yml
+  when: binary is defined
+
+- name: Verify the installed daemon before initializing a node
+  import_role:
+    name: node_upgrade
+    tasks_from: check_binary.yml
+  vars:
+    candidate_path: "{{ user_dir }}/go/bin/{{ daemon }}"

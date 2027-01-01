@@ -1,0 +1,31 @@
+---
+- import_tasks: validate.yml
+  vars:
+    account_operation: provision
+
+- name: Create the isolated runtime group
+  group:
+    name: '{{ node_user }}'
+    system: true
+
+- name: Provision the runtime account without an interactive shell
+  user:
+    name: '{{ node_user }}'
+    home: '{{ user_dir }}'
+    group: '{{ node_user }}'
+    create_home: true
+    system: true
+    shell: /usr/sbin/nologin
+
+- name: Restrict access to the runtime home
+  file:
+    path: '{{ user_dir }}'
+    state: directory
+    owner: '{{ node_user }}'
+    group: '{{ node_user }}'
+    mode: '0700'
+
+- name: Confirm the provisioned service account is ready
+  import_tasks: validate.yml
+  vars:
+    account_operation: verify

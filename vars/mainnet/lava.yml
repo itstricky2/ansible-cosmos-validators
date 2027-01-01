@@ -4,10 +4,11 @@ daemon: lavad
 chain_id: lava-mainnet-1
 node_version: 'v6.3.0'
 repo: 'https://github.com/lavanet/lava'
-genesis: 'https://storage.googleapis.com/lavanet-public-asssets/tge/genesis.json'
+genesis: 'https://raw.githubusercontent.com/lavanet/lava-config/f75a04be96b2881e7f9604b2abcf89670cb56aac/mainnet-1/genesis_json/genesis.json'
+genesis_sha256: '5ba7dc9ac4ee0ea1776c8f13dc45be84ffc2ef3ffbe8271e30b573134ecd61ea'
 addrbook_file: 'https://snapshots.kjnodes.com/lava/addrbook.json'
 seeds: '400f3d9e30b69e78a7fb891f60d76fa3c73f0ecc@lava.rpc.kjnodes.com:14459'
-snapshot_url: 'https://snapshots.polkachu.com/snapshots/lava/lava_4307123.tar.lz4'
+bootstrap_snapshot_required: true
 custom_port_prefix: 117
 upgrade_folder: v6.3.0
 minimum_gas_price: '0.000000001ulava'

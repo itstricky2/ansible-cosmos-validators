@@ -2,6 +2,8 @@
 # Copies key files out of the node home before it is deleted. Used by main.yml and support_remove_node.yml.
 - name: Look for key files
   stat:
+    get_checksum: false
+    get_mime: false
     path: '{{ user_dir }}/{{ folder }}/{{ item }}'
   loop:
     - config/priv_validator_key.json
@@ -28,6 +30,8 @@
         - '{{ key_backup_dir }}'
 
     - name: Copy key files
+      no_log: true
+      diff: false
       copy:
         remote_src: true
         src: '{{ item.stat.path }}'

@@ -1,4 +1,8 @@
 ---
+- name: Never assign SSH or sudo rights to the service account
+  assert:
+    that: ansible_user != node_user
+
 - name: Create admin user
   user:
     name: '{{ ansible_user }}'

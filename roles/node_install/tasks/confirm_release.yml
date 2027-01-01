@@ -1,0 +1,23 @@
+---
+- name: Require the release digest and a supported format before downloading
+  assert:
+    that:
+      - binary_checksum | default('') is match('^sha256:[0-9a-f]{64}$')
+      - binary_processing in ['default', 'zip', 'targz']
+      - binary is match('^https://')
+    fail_msg: 'Pin the exact HTTPS release, SHA-256 digest and format for {{ chain }}.'
+
+- name: Check independently supplied evidence for a measured release
+  assert:
+    that: verified_binary_checksum | default('') == binary_checksum
+    fail_msg: >-
+      The release for {{ chain }} has only a measured checksum. Supply verified_binary_checksum
+      from an independent trusted source for this exact asset before using it.
+    quiet: true
+  when: binary_checksum_measured | default(false) | bool
+
+- name: Require an executable digest for a measured archive
+  assert:
+    that: binary_member_checksum | default('') is match('^sha256:[0-9a-f]{64}$')
+    fail_msg: 'Pin the member checksum for this exact release archive.'
+  when: binary_checksum_measured | default(false) | bool and binary_processing != 'default'

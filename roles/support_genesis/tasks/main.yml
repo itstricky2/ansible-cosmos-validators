@@ -1,8 +1,22 @@
+---
+- name: Verify the runtime account for the genesis script
+  include_role:
+    name: node_account
+    tasks_from: validate.yml
+  vars:
+    account_operation: verify
+
 - name: Check the network
   assert:
     that: chain_network in ['mainnet', 'testnet']
     fail_msg: 'Set network to mainnet or testnet for {{ inventory_hostname }}. It is "{{ chain_network }}".'
     quiet: true
+
+- name: Require the HTTPS object storage endpoint and CLI profile
+  assert:
+    that:
+      - genesis_endpoint | default('') is match('^https://[^/]+')
+      - snapshot_profile | default('') | length > 0
 
 - name: Create directory
   file:
@@ -14,6 +28,6 @@
   template:
     src: 'genesis.sh.j2'
     dest: '{{ user_dir }}/genesis/{{ chain }}.sh'
-    owner: '{{ ansible_user }}'
-    group: '{{ ansible_user }}'
+    owner: '{{ node_user }}'
+    group: '{{ node_user }}'
     mode: '0700'

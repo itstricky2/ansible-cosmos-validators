@@ -1,0 +1,5 @@
+---
+wallet_user: '{{ ansible_user }}'
+wallet_home: '/home/{{ wallet_user }}'
+wallet_cli: '{{ daemon }}'
+wallet_helpers: [bank_balances, gov_vote, distribution_withdrawal, bank_send]

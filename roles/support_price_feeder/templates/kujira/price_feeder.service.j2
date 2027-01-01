@@ -3,7 +3,10 @@ Description={{ chain }}Price Feeder
 After=network-online.target
 
 [Service]
-User={{ ansible_user }}
+User={{ node_user }}
+NoNewPrivileges=true
+ProtectSystem=full
+PrivateTmp=true
 EnvironmentFile=/etc/{{ chain }}_pf.env
 ExecStart=/usr/bin/sh -c 'printf "%%s\\n" "$$PRICE_FEEDER_PASS" | {{ user_dir }}/go/bin/{{ chain }}_price_feeder {{ user_dir }}/.price_feeder/{{ chain }}.toml'
 Restart=always

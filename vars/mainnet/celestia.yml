@@ -1,13 +1,21 @@
+# https://docs.celestia.org/operate/networks/mainnet-beta/
 chain: celestia
 folder: '.celestia'
 daemon: celestia-appd
-chain_id: mocha-4
-node_version: 'v3.2.0'
-repo: https://github.com/celestiaorg/celestia-app.git
-genesis: 'https://snapshots.polkachu.com/genesis/celestia/genesis.json'
-addrbook_file: 'https://snapshots.polkachu.com/addrbook/celestia/addrbook.json'
-seeds: 'ade4d8bc8cbe014af6ebdf3cb7b1e9ad36f412c0@seeds.polkachu.com:11656'
-snapshot_url: 'https://snapshots.polkachu.com/snapshots/celestia/celestia_4144805.tar.lz4' #https://dteam.tech/services/testnet/snapshot/celestia
+chain_id: celestia
+node_version: v11.0.3
+# Mainnet v11 patch. Never upgrade older app majors through this profile.
+hotfix_major: 11
+upgrade_mode: hotfix
+binary: 'https://github.com/celestiaorg/celestia-app/releases/download/v11.0.3/celestia-app_Linux_x86_64.tar.gz'
+binary_processing: targz
+binary_checksum: 'sha256:7e888e91ec9186e1a7def88f8a561c4a5aa5b861d93cddc84d15d48310a9d458'
+genesis: 'https://raw.githubusercontent.com/celestiaorg/networks/fd222babd6dcff1e7821464bdb8a0a34a919f5b9/celestia/genesis.json'
+# SHA-256 of the raw JSON. The docs list a separate genesis block hash.
+# https://github.com/celestiaorg/celestia-node/blob/v0.36.2/nodebuilder/p2p/genesis.go
+genesis_sha256: '9727aac9bbfb021ce7fc695a92f901986421283a891b89e0af97bc9fad187793'
+# From celestia/peers.txt at the same commit
+peers: '0184c5101c6922f658340b1a0f73b7b475fa7ffd@154.51.166.96:26656,0791a7bfeef924152bae87a5e408031e1f79f415@95.217.35.120:26656,12ad7c73c7e1f2460941326937a039139aa78884@65.109.36.88:40656,26c1b180833b1449558450f50c91b859462810fd@61.111.3.55:20470,26fcc26e2823e212118b43be6c26e61fc051f4b5@85.195.116.219:26656,3c7cc3c01f2bf5d7a39faf666de9ab403e41c418@65.108.71.137:11656'
+bootstrap_snapshot_required: true
 custom_port_prefix: 125
-upgrade_folder: v3.2.0
 minimum_gas_price: '0.002utia'

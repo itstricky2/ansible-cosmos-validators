@@ -1,0 +1,19 @@
+---
+# A tar/zip checksum cannot be used directly on a pre-staged executable.
+- name: Hash the executable without running it or following a final symlink
+  stat:
+    path: '{{ candidate_path }}'
+    follow: false
+    get_mime: false
+    checksum_algorithm: sha256
+  register: executable_file
+
+- name: Check the executable checksum before trusting any version output
+  assert:
+    that:
+      - executable_file.stat.isreg | default(false)
+      - "'sha256:' ~ (executable_file.stat.checksum | default('')) == expected_executable"
+    fail_msg: 'The executable checksum does not match the measured release. Verify and stage it again.'
+    quiet: true
+  vars:
+    expected_executable: "{{ binary_checksum if binary_processing == 'default' else binary_member_checksum }}"

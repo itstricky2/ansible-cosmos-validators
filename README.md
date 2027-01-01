@@ -1,6 +1,6 @@
 # Cosmos CometBFT Setup with Horcrux Support
 
-This repository secures cloud provider servers, installs and configures CometBFT based chains for validator, sentry and relayer node types as well as Horcrux using [Ansible]("https://docs.ansible.com/ansible/latest/getting_started/index.html).
+This repository secures cloud provider servers, installs and configures CometBFT based chains for validator, sentry and relayer node types as well as Horcrux using [Ansible](https://docs.ansible.com/ansible/latest/getting_started/index.html).
 
 ## Design Philosophy
 1. Secure server setup
@@ -11,7 +11,7 @@ This repository secures cloud provider servers, installs and configures CometBFT
 1. Support essential functions (snapshot, state-sync, public RPC/API endpoints) through separate playbooks
 
 ## TL/DR
-Run the desired playbook with the following arguments:
+Read [Operations](OPERATIONS.md) before migrating an existing node or using a scheduled job. The examples assume a configured inventory.
 
 ```bash
 # Install dependencies
@@ -24,24 +24,25 @@ ansible-playbook setup.yml -e "target=<mainnet|testnet|horcrux_cluster>" -e "ssh
 ansible-playbook main.yml -e "target=<mainnet|testnet>" -e "chain=<chain>"
 
 # Install/Configure Horcrux
-ansible-playbook horcrux.yml -e "target=horcrux_cluster|horcrux_cluster_testnet>"
+ansible-playbook horcrux.yml -e "target=horcrux_cluster"
 
 # Configure Prometheus for Chain
-ansible-playbook support_prometheus.yml -e "target=<mainnet|testnet|horcrux_cluster>"-e "chain=<chain>"
+ansible-playbook support_prometheus.yml -e "target=<mainnet|testnet|horcrux_cluster>" -e "chain=<chain>"
 
 # Configure Tenderduty for Chain
-ansible-playbook support_tenderduty.yml -e "target=<mainnet|testnet|horcrux_cluster>"-e "chain=<chain>"
+ansible-playbook support_tenderduty.yml -e "target=<mainnet|testnet|horcrux_cluster>" -e "chain=<chain>"
 ```
 
 ## Architecture
-For every chain where we run a validator on mainnet, we run 2 sentry nodes connected to a 3/3 cosigner node horcrux cluster. 
-
-Leveraging [Horcrux](https://github.com/strangelove-ventures/horcrux/tree/main) provides high-availability while maintaining high security and avoiding double signing via consensus and failover detection mechanisms. This allows to connect multiple sentry nodes to cosigner nodes, which reduces downtime and block signing failures, and increases fault tolerance and resiliency of blockchain operations.
+The example connects two sentries to a three-cosigner [Horcrux](https://github.com/strangelove-ventures/horcrux)
+cluster with a threshold of two. Check the actual shard order and threshold before any maintenance.
+A three-of-three cluster has no spare signer and cannot use these rolling changes.
 
 ## Node Setup
-Typically, a cloud server provides a machine with root access and insecure setup. This ansible playbook is designed to address those issues. It is based on Ubuntu 22.04, but it should be applicable to other Ubuntu images. To run this playbook, you will need a user with sudo privileges. This playbook does not create a user on purpose as a security measure to avoid using root. This playbook will perform the following:
+Use an existing SSH administrator with sudo privileges. Setup creates a separate, non-login
+runtime account. Read the [migration and recovery notes](OPERATIONS.md) before updating an
+existing host. Test on a disposable node first. Setup makes the following changes.
 
-1. Set the hostname (based on inventory file)
 1. Update server: Simply update and upgrade all applications shipped with the OS.
 1. Install and configure essential software dependencies
 1. Install ufw
@@ -63,7 +64,7 @@ Typically, a cloud server provides a machine with root access and insecure setup
 ### Variables
 Look at the `sample.inventory.yml` file. You will see an example of how the structure should be to configure your CometBFT clusters:
 
-1. `target`: Required. Whether `mainnet` or `tesnet`.
+1. `target`: Required. Whether `mainnet` or `testnet`.
 1. `ansible_host`: Required. The IP address of the server(s).
 1. `ssh_port`: Required. Alternate ssh port to configure on the server. This can be different per host. By default, it will apply the same port for all servers.
 1. `server_hostname` Required. Sets the hostname to this value.
@@ -79,7 +80,8 @@ ansible-playbook setup.yml -e "target=<mainnet|testnet|horcrux_cluster>" -e "ssh
 
 ## Install/Configure Chain
 
-As mentioned above, we run 2 sentry nodes connected to a 3/3 cosigner node horcrux cluster. However, this repo supports configuring chain nodes as a `validator`, `sentry` or `relayer`, each with different settings described below. If you do not wish to use Horcrux, set the type to `validator` for each corresponding node.
+Choose the host type explicitly. Use `sentry` for nodes connected to Horcrux, `validator` for
+local signing, or `relayer` for relayer settings.
 
 ### Opinionated Configuration
 
@@ -90,9 +92,9 @@ We have 2 strong opinions about the node configuration:
 
 ### Variables
 
-Look at the `inventory.sample.yml` file. You will see an example of how the structure should be to configure your CometBFT clusters. All these values can be set per mainnet/testnet, host, chain or global.
+Look at the `sample.inventory.yml` file. You will see an example of how the structure should be to configure your CometBFT clusters. All these values can be set per mainnet/testnet, host, chain or global.
 
-1. `target`: Required. Whether mainnet or tesnet.
+1. `target`: Required. Whether mainnet or testnet.
 1. `ansible_host`: Required. The IP address of the server.
 1. `chain`: Required. The chain network name to install/configure (should match file vars/<testnet/mainnet>).
 1. `type`: Required. It can be `validator`, `sentry` or `relayer`. Each is opinionated in its configuration settings.
@@ -100,8 +102,10 @@ Look at the `inventory.sample.yml` file. You will see an example of how the stru
 1. `ansible_port`: The sample file assumes `22`. If you ran the node setup playbook, it should match ssh_port.
 1. `ansible_ssh_private_key_file`: Path to ssh key file.
 1. `var_file`: It tells the program where to look for the variable file.
-1. `user_dir`: The user's home directory. In the sample inventory file this is a computed variable based on the ansible_user. It assumes that it is not a root user and its home directory is `/home/{{ansible_user}}`.
-1. `path`: This is to make sure that the ansible_user can access the `go` executable.
+1. Set `node_user` to a dedicated, non-administrative user. The sample uses `cosmos` on nodes and `cosigner` on signer hosts.
+1. Set `user_dir` to its home. The sample defaults to `/home/{{ node_user }}`.
+1. Set `path` so builds can find Go and the runtime account's binaries.
+
 1. `node_name`: This is your node name or moniker for the config.toml file.
 
 There are additional variables under `group_vars/all.yml` for global configuration applied to all chains.
@@ -122,7 +126,7 @@ There are additional variables under `group_vars/all.yml` for global configurati
 1. `publicrpc`: Default is `false`. Set to `true` if you want to allow the rpc port on the server.
 1. `external_address`: IP address to set as an external address in config.toml.
 
-Look at `vars/mainnet|testnet/<chain>.yaml` for chain specific variables.
+Look at `vars/mainnet|testnet/<chain>.yml` for chain specific variables.
 
 ### Run install/configure playbook
 ```bash
@@ -130,12 +134,20 @@ Look at `vars/mainnet|testnet/<chain>.yaml` for chain specific variables.
 ansible-playbook main.yml -e "target=<mainnet|testnet>" -e "chain=<chain>"
 ```
 
-`main.yml` is for new nodes. It stops if the node home already holds a validator key, signing state or chain data. To
-wipe a node and start again, pass `-e reset_node=true`. The old key files are copied to `~/node_backups` first.
+Use `main.yml` for new nodes. Check the chain profile first. If it sets `bootstrap_snapshot_required`,
+supply a current, trusted HTTPS `snapshot_url` or explicitly choose `bootstrap_from_genesis=true`
+only if the selected version can sync from genesis. Cosmos Hub testnet requires this choice too.
+Verify the snapshot's block height against a trusted RPC before scheduling downtime.
+The dYdX, Sphinx and Stable profiles require
+a separately sourced `verified_binary_checksum` before downloading. See the
+[release evidence and migration steps](OPERATIONS.md#bootstrap-and-release-verification).
 
 ### Back up validator keys
-No playbook backs up `priv_validator_key.json` for you. Keep an encrypted copy offline. When you restore a key, make sure
-nothing else is signing with it, and restore the latest `priv_validator_state.json` with it.
+
+The existing-node guard rejects a populated node home. An explicit `reset_node=true`
+deletes that home after copying the key files and signing state to `{{ user_dir }}/node_backups`.
+These on-host emergency copies can be lost with the server. Keep a separate encrypted backup offline.
+Before restoring a key, confirm no other node can sign with it and reconcile the latest signing state.
 
 ## Install/Configure Horcrux
 This playbook will install Horcrux, a multi-party-computation (MPC) signing service for CometBFT, on the servers defined in inventory.yml under `horcrux_cluster`. 
@@ -144,7 +156,7 @@ This playbook will install Horcrux, a multi-party-computation (MPC) signing serv
 
 1. `ansible_host`: Required. The IP address of the server.
 1. `type`: Should always be set to horcrux.
-1. `restart_horcrux`: Defaults to `true`. Change to `false` if you do not want the horcrux service to restart after a config update.
+1. `restart_horcrux`: Defaults to `true`. Only unkeyed signers can stage sentry changes with `false`.
 1. `nodes`: priv-val interface listen address for the chain sentry nodes to add to the config.
 
 There are additional variables under `group_vars/all.yml` for global configuration applied to all horcrux cosigner nodes.
@@ -159,16 +171,22 @@ There are additional variables under `group_vars/all.yml` for global configurati
 ansible-playbook horcrux.yml -e "target=horcrux_cluster"
 ```
 
-It updates one cosigner at a time and stops at the first failure, so the others keep signing. An existing
-`config.yaml` is kept. Pass `-e horcrux_reset_config=true` to create it again, then run `support_horcrux_config.yml` to
-add the chain nodes back. A cosigner without keys is installed but not started.
+Install without keys first. After manual provisioning, supply the sentries and use
+`-e horcrux_bootstrap=true` only for the initial start of inactive keyed signers. The final check
+requires the entire cluster. For routine changes omit this flag. The play verifies all peers,
+their common leader and the sentry connections before and after each restart.
+
+Existing configuration is retained by default. An explicit `-e horcrux_reset_config=true` builds
+a complete staged configuration with existing and requested sentries. Use
+`support_horcrux_config.yml` to add sentries without resetting the cluster. See
+[signer prerequisites](OPERATIONS.md#signers) for group names, shard order and listener opt-in.
 
 ## Configure Prometheus for Chain
 This playbook will configure a new prometheus target with info from the chain.yml on the servers defined in inventory.yml under `telemetry`. 
 
 ### Variables
 
-1. `target`: Required. Whether mainnet or tesnet.
+1. `target`: Required. Whether mainnet or testnet.
 1. `chain`: Required. The chain network name to install/configure (should match file vars/<testnet/mainnet>).
 1. `var_file`: It tells the program where to look for the variable file.
 1. `cosmos_prom_file`: It tells the program the filename of the prometheus targets for the chains.
@@ -184,7 +202,7 @@ This playbook will configure a new Tenderduty chain with info from the chain.yml
 
 ### Variables
 
-1. `target`: Required. Whether mainnet or tesnet.
+1. `target`: Required. Whether mainnet or testnet.
 1. `chain`: Required. The chain network name to install/configure (should match file vars/<testnet/mainnet>).
 1. `var_file`: It tells the program where to look for the variable file.
 1. `tender_config_file`: It tells the program the filename of the prometheus targets for the chains.
@@ -218,52 +236,36 @@ For more information, refer to the [documentation](https://github.com/strangelov
 ansible-playbook upgrade.yml -e "target=<host-or-group>" -e "chain=<chain>"
 ```
 
-Builds `node_version` from source (or installs a pre-built `binary`) and places it for
-cosmovisor. If `upgrade_folder` is set in `vars/<network>/<chain>.yml` the binary is staged
-under `cosmovisor/upgrades/<upgrade_folder>/bin/` and left for cosmovisor to switch to at the
-on-chain halt height; otherwise it is copied to `cosmovisor/genesis/bin/` and the service is
-restarted immediately.
+Both upgrade plays verify the exact daemon version. Use `daemon_version_expected` if the
+reported version differs from the download or Git tag `node_version`. Only a leading `v` and
+surrounding whitespace are normalized. Fleet planning separately protects newer versions.
 
-### Fleet — `upgrade_fleet.yml`
-
-Cosmos-SDK/cosmovisor chains only. Non-cosmovisor chains (e.g. `monad_testnet`) are upgraded
-manually. Runs across every host group by default; both plays share the operator confirmation
-and a canary-first `serial`.
-
-**Do not pass `-e network=...`** — each host resolves its own network (and its
-`vars/<network>/<chain>.yml`) from inventory. A global override risks applying the wrong
-network's version to a host. A host whose resolved network has no vars file for the chain is
-reported and skipped, not fatal.
-
-Two modes:
-
-| Mode | Flag | When | What it does | Eligibility |
-| ---- | ---- | ---- | ------------ | ----------- |
-| STAGE | *(default)* | Ahead of the upgrade height | Runs `node_upgrade` to build/place the binary; verifies the staged (or, with no `upgrade_folder`, the running) binary reports `node_version`. Leaves the switch to cosmovisor. | `cosmovisor-<chain>` unit present + enabled + running, and live RPC reports the expected `chain_id` |
-| LATE | `-e late=true` | Halt height already passed and nodes are halted / crash-looping on the old binary because cosmovisor never flipped `cosmovisor/current` | Per host: build/stage the binary if it isn't already staged → stop unit → repoint `cosmovisor/current` → `upgrades/<upgrade_folder>` → copy `data/upgrade-info.json` into that dir → start → wait for RPC → assert running version | On-disk only (no RPC): `data/upgrade-info.json` `.name` matches the expected upgrade and `current` not already switched. The staged binary is built in Play 2 if absent, so a node that was never staged is still eligible. |
+### Fleet upgrades
 
 ```bash
-# STAGE (normal)
-ansible-playbook upgrade_fleet.yml -e chain=<chain>
-ansible-playbook upgrade_fleet.yml -e chain=<chain> -e dry_run=true
-ansible-playbook upgrade_fleet.yml -e chain=<chain> -e auto_confirm=true
-ansible-playbook upgrade_fleet.yml -e chain=<chain> -e upgrade_serial='[1,5,"100%"]'
-ansible-playbook upgrade_fleet.yml -e chain=<chain> -e target=mainnet   # limit host groups
-
-# LATE (recovery)
+ansible-playbook upgrade_fleet.yml -e chain=cosmos -e dry_run=true
+ansible-playbook upgrade_fleet.yml -e chain=cosmos -e target=mainnet
 ansible-playbook upgrade_fleet.yml -e chain=<chain> -e late=true -e dry_run=true
-ansible-playbook upgrade_fleet.yml -e chain=<chain> -e late=true
-ansible-playbook upgrade_fleet.yml -e chain=<chain> -e late=true -e upgrade_name=v28        # on-chain plan name != upgrade_folder dir
-ansible-playbook upgrade_fleet.yml -e chain=<chain> -e late=true -e rpc_wait_timeout=600    # slow first-boot store migration
 ```
 
-Extra vars: `late` (bool, default `false`), `upgrade_name` (LATE, default `upgrade_folder`),
-`rpc_wait_timeout` (LATE, seconds, default `180`), `dry_run`, `auto_confirm`, `upgrade_serial`.
+Use Cosmos SDK chains managed by Cosmovisor. Each host needs its own `network` in inventory.
+**Never override `network` on the command line.** The default groups are mainnet, testnet,
+relayer, archive and snapshot. A missing profile is reported. An invalid profile fails the run.
+Verify all exclusions and the canary in the plan before confirming. `auto_confirm=true` skips
+the prompt. Each change runs on one host at a time.
 
-Staging before the halt height lets cosmovisor switch cleanly; LATE mode is only for when
-that window was missed. LATE mode builds from source on each eligible host that isn't already
-staged (same as `upgrade.yml`), so a full `make install` runs per host — canary with
-`-e upgrade_serial='[1,"100%"]'` and expect the first host to take a few minutes.
+| Intent | Profile or flag | Behavior |
+| --- | --- | --- |
+| Stage | `upgrade_mode: stage`, default with an `upgrade_folder` | Place and verify an inactive binary. Cosmovisor switches at the halt height. |
+| Hotfix | `upgrade_mode: hotfix`, default without an `upgrade_folder` | Verify the active path, keep a binary backup, replace it and restart. An explicit folder must be active. |
+| Late recovery | `-e late=true` for a staged release only | Check the halt name and positive height, genesis and symlink. Stage if needed. Stop, write the marker, switch and start. |
+
+For a late upgrade, `upgrade_name` defaults to `upgrade_folder`. A previous switch requires
+a matching marker and a healthy live application before the play proceeds. If a start failed,
+inspect the failure and reconcile the service and marker on that host before retrying. After
+activation, the service must be active, the chain and ABCI version must match, and blocks must
+advance with catch-up complete. Defaults are 180 seconds for `rpc_wait_timeout` and 900 seconds
+for `catch_up_timeout`. See [recovery notes](OPERATIONS.md) before attempting a rollback.
 
 ## OS Patching — `patch_node.yml`
 
@@ -271,12 +273,11 @@ staged (same as `upgrade.yml`), so a full `make install` runs per host — canar
 ansible-playbook patch_node.yml -e target=<host|group> -e dry_run=true   # report pending updates only
 ansible-playbook patch_node.yml -e target=<host|group>
 ansible-playbook patch_node.yml -e target=<host|group> -e reboot=false
-ansible-playbook patch_node.yml -e target=<host|group> -e patch_serial='[1,3,"100%"]'
 ```
 
 Applies apt updates within the host's current Ubuntu release (never `do-release-upgrade`; the
 release codename is asserted unchanged). Play 1 reports pending updates per host and asks for one
-confirmation; Play 2 patches in serial batches (canary first, stop on any failure), reboots only
+confirmation. Play 2 patches one host at a time, stops at the first failure, reboots only
 where `/var/run/reboot-required` exists, then verifies every watched service (`cosmovisor-*`,
 horcrux, tenderduty, price feeder, node_exporter, promtail, nginx, alertmanager, prometheus) that
 was running beforehand is active again and still active after `settle_seconds`, then waits for each
@@ -287,8 +288,9 @@ had peers has peers again.
 Bastion hosts are skipped unless `-e include_bastion=true` (it is usually the controller). A host
 with a watched service running but not enabled fails before patching, since it would not come back.
 
-Extra vars: `dry_run`, `auto_confirm`, `reboot` (default `true`), `patch_serial` (default
-`[1, "100%"]`), `apt_upgrade` (default `dist`; `yes` for plain upgrade), `autoremove` (default
+Signer hosts also run the same cluster checks as the Horcrux play before apt and after the reboot.
+Operator controls include `dry_run`, `auto_confirm`, `reboot` (default `true`),
+`apt_upgrade` (default `dist`, use `yes` for a plain upgrade), `autoremove` (default
 `false`), `reboot_timeout` (default `900`), `settle_seconds` (default `60`),
 `catch_up_timeout` (default `900`), `include_bastion` (default `false`),
 `patch_watch_services_regex`.
@@ -299,12 +301,12 @@ Extra vars: `dry_run`, `auto_confirm`, `reboot` (default `true`), `patch_serial`
 | ------------------------------ | ------------------------------------------------------------------------------------------------ |
 | `main.yml`| The main playbook to set up a node |
 | `upgrade.yml` | Upgrade a single node / group to `node_version` (stage for cosmovisor or restart) |
-| `upgrade_fleet.yml` | Fleet-wide cosmovisor upgrade with verification; STAGE (default) and LATE (`-e late=true`) modes |
+| `upgrade_fleet.yml` | Stage releases, activate hotfixes or recover a late upgrade |
 | `patch_node.yml` | OS patch upgrade (apt, same release) with rolling reboot and service verification |
 | `node_alertmanager.yml` | Installs and configures alert manager |
-| `node_tenderduty.yml` | Install Tenderduty |
+| `support_install_tenderduty.yml` | Install the legacy Tenderduty service under the runtime account |
 | `setup.yml`| Secure the server with ssh config changes and firewall rules, and install dependencies |
-| `support_backup_node.yml` | Install snapshot, state_sync, resync, genesis and prune script on backup node |
+| `support_backup_node.yml` | Install snapshot, state sync and resync jobs, plus optional genesis publication |
 | `support_snapshot.yml` | Install snapshot script and a cron job |
 | `support_state_sync.yml` | Install state-sync script |
 | `support_resync.yml` | Install weekly scheduled state-sync and recovery script |
@@ -313,7 +315,7 @@ Extra vars: `dry_run`, `auto_confirm`, `reboot` (default `true`), `patch_serial`
 | `support_public_endpoints.yml` | Set up Nginx reverse proxy for public RPC/API |
 | `support_seed.yml` | Install seed node with Tenderseed. You need a node_key.json.j2 file so the node_id is consistent |
 | `support_price_feeder.yml` | Install price feeders for selected chains (such Umee, Kujira, etc.) |
-| `support_scripts.yml` | Install scripts to make node operations easier |
+| `support_scripts.yml` | Install interactive wallet helpers for a separate operator |
 | `support_sync_snapshot.yml` | Sync node from a snapshot |
 | `support_remove_node.yml` | Remove a node and clean up |
 | `support_update_min_gas.yml` | Update minimum gas price |

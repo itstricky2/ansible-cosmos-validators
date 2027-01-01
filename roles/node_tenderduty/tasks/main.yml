@@ -1,4 +1,34 @@
+---
+- name: Require the correct account for the helper service
+  include_role:
+    name: node_account
+    tasks_from: auxiliary.yml
+  vars:
+    helper_unit: 'tenderduty_{{ chain }}'
+
+- name: Verify the monitor is installed for the service account
+  become: true
+  become_user: '{{ node_user }}'
+  stat:
+    path: '{{ user_dir }}/go/bin/tenderduty'
+    get_checksum: false
+    get_mime: false
+  register: monitor
+  failed_when: not (monitor.stat.isreg | default(false) and monitor.stat.executable | default(false))
+
+- name: Keep monitor credentials in a private systemd environment file
+  become: true
+  no_log: true
+  diff: false
+  template:
+    src: tenderduty.env.j2
+    dest: '/etc/tenderduty_{{ chain }}.env'
+    owner: root
+    group: root
+    mode: '0600'
+
 - name: copy tenderduty service file
+  diff: false
   become: true
   template:
     src: 'tenderduty.service.j2'

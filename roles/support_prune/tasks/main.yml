@@ -1,3 +1,9 @@
+---
+- name: Check the pruning tool
+  include_role:
+    name: node_maintenance
+    tasks_from: pruner.yml
+
 - name: Create directory
   file:
     path: '{{ user_dir }}/prune'
@@ -8,6 +14,6 @@
   template:
     src: 'prune.sh.j2'
     dest: '{{ user_dir }}/prune/{{ chain }}.sh'
-    owner: '{{ ansible_user }}'
-    group: '{{ ansible_user }}'
+    owner: '{{ node_user }}'
+    group: '{{ node_user }}'
     mode: '0700'

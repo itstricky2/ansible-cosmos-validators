@@ -2,6 +2,8 @@
 - name: Remove a node and clean up
   hosts: '{{ target }}'
   gather_facts: false
+  become: true
+  become_user: "{{ node_user }}"
   vars_files:
     - '{{ var_file }}'
   # -e target=<one host> -e chain=<chain>. Add -e auto_confirm=true to skip the prompt.

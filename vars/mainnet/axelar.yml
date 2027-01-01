@@ -5,11 +5,13 @@ chain_id: axelar-dojo-1
 node_version: 'v1.2.1'
 repo: 'https://github.com/axelarnetwork/axelar-core'
 binary: 'https://github.com/axelarnetwork/axelar-core/releases/download/v1.2.1/axelard-linux-amd64-v1.2.1'
+# Publisher SHA-256
+binary_checksum: 'sha256:00c7457045b8a3060af58657e15643a61b7fad93b7dac806b360fbf09dcc73e8'
 binary_processing: default
 genesis: 'https://snapshots.polkachu.com/genesis/axelar/genesis.json'
 addrbook_file: 'https://snapshots.polkachu.com/addrbook/axelar/addrbook.json'
 seeds: 'ade4d8bc8cbe014af6ebdf3cb7b1e9ad36f412c0@seeds.polkachu.com:15156'
-snapshot_url: 'https://snapshots.polkachu.com/snapshots/axelar/axelar_17071113.tar.lz4'
+bootstrap_snapshot_required: true
 custom_port_prefix: 124
 minimum_gas_price: '0.007uaxl'
 

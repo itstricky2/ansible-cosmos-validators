@@ -1,55 +1,30 @@
-- name: Create bank_balances directory
+---
+- name: Keep interactive wallet helpers out of the node account
+  assert:
+    that:
+      - wallet_user not in [node_user, 'root']
+      - wallet_home != user_dir
+      - not wallet_home.startswith(user_dir ~ '/')
+      - wallet_key is defined and wallet_key | length > 0
+    fail_msg: 'Set a separate wallet_user, wallet_home and key alias.'
+
+- name: Create private operator script directories
+  become: true
   file:
-    path: '{{ user_dir }}/scripts/bank_balances'
+    path: '{{ wallet_home }}/scripts/{{ item }}'
     state: directory
-    mode: '0755'
-
-- name: Copy bank_balances script
-  template:
-    src: 'bank_balances.sh.j2'
-    dest: '{{ user_dir }}/scripts/bank_balances/{{ chain }}.sh'
-    owner: '{{ ansible_user }}'
-    group: '{{ ansible_user }}'
+    owner: '{{ wallet_user }}'
     mode: '0700'
+  loop: '{{ wallet_helpers }}'
 
-- name: Create gov_vote directory
-  file:
-    path: '{{ user_dir }}/scripts/gov_vote'
-    state: directory
-    mode: '0755'
-
-- name: Copy gov vote script
+- name: Replace legacy scripts without logging old content or leaving backups
+  become: true
   template:
-    src: 'gov_vote.sh.j2'
-    dest: '{{ user_dir }}/scripts/gov_vote/{{ chain }}.sh'
-    owner: '{{ ansible_user }}'
-    group: '{{ ansible_user }}'
+    src: '{{ item }}.sh.j2'
+    dest: '{{ wallet_home }}/scripts/{{ item }}/{{ chain }}.sh'
+    owner: '{{ wallet_user }}'
     mode: '0700'
-
-- name: Create distribution_withdraw directory
-  file:
-    path: '{{ user_dir }}/scripts/distribution_withdrawal'
-    state: directory
-    mode: '0755'
-
-- name: Copy distribution withdrawal script
-  template:
-    src: 'distribution_withdrawal.sh.j2'
-    dest: '{{ user_dir }}/scripts/distribution_withdrawal/{{ chain }}.sh'
-    owner: '{{ ansible_user }}'
-    group: '{{ ansible_user }}'
-    mode: '0700'
-
-- name: Create bank_send directory
-  file:
-    path: '{{ user_dir }}/scripts/bank_send'
-    state: directory
-    mode: '0755'
-
-- name: Copy bank_send script
-  template:
-    src: 'bank_send.sh.j2'
-    dest: '{{ user_dir }}/scripts/bank_send/{{ chain }}.sh'
-    owner: '{{ ansible_user }}'
-    group: '{{ ansible_user }}'
-    mode: '0700'
+    backup: false
+  loop: '{{ wallet_helpers }}'
+  diff: false
+  no_log: true

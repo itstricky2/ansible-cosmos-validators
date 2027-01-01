@@ -1,7 +1,9 @@
 ---
-- name: Install state sync script
+- name: Install state sync and recovery tools before scheduling weekly resync
   hosts: '{{ target }}'
   gather_facts: false
+  become: true
+  become_user: "{{ node_user }}"
   vars_files:
     - '{{ var_file }}'
   roles:

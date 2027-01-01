@@ -1,5 +1,16 @@
 server {
+{% if partner | default('') in ['skip', 'skip_extra'] or origin_tls | bool %}
     listen 80;
+    server_name {{ rpc }}.{{ domain }};
+    return 444;
+}
+server {
+    listen 443 ssl;
+    ssl_certificate {{ origin_certificate }};
+    ssl_certificate_key {{ origin_certificate_key }};
+{% else %}
+    listen 80;
+{% endif %}
     server_name {{rpc}}.{{ domain }};
     add_header Access-Control-Allow-Origin * always;
     add_header Access-Control-Allow-Headers * always;
@@ -9,7 +20,8 @@ server {
 {% endif %}
 {% if partner is defined and (partner == "skip" or partner == "skip_extra") %}
         auth_basic "Skip";
-        auth_basic_user_file ".htpasswd";
+        auth_basic_user_file /etc/nginx/.htpasswd;
+        proxy_set_header Authorization "";
 {% endif %}
         proxy_redirect                      off;
         proxy_set_header Host               $host;

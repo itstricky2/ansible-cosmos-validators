@@ -1,52 +1,48 @@
 ---
-- name: Ensure config file exists
-  file:
-    path: '{{ user_dir }}/.horcrux/config.yaml'
-    state: file
+- import_tasks: ../../horcrux_guard/tasks/inspect.yml
 
-- name: Remove chainNodes empty []
-  lineinfile:
-    path: '{{ user_dir }}/.horcrux/config.yaml'
-    regexp: '^chainNodes: \[\]$'
-    line: 'chainNodes: []'
-    state: absent
+- name: Require an initialized signer config and at least one sentry
+  assert:
+    that:
+      - horcrux_files.results[0].stat.exists
+      - not has_signer_keys or restart_horcrux | default(true) | bool
+      - nodes is defined and nodes is not string and nodes | length > 0
+      - nodes | reject('match', '^tcp://[^ /:]+:[0-9]{1,5}$') | list | length == 0
+      - nodes | map('urlsplit', 'port') | map('int') | select('gt', 0) | list | length == nodes | length
+      - nodes | reject('search', '://0[.]0[.]0[.]0:') | list | length == nodes | length
 
-- name: Update chainNodes
-  lineinfile:
-    path: '{{ user_dir }}/.horcrux/config.yaml'
-    regexp: 'chainNodes:'
-    line: 'chainNodes:'
-    state: present
+- name: Read Horcrux configuration
+  slurp:
+    src: '{{ user_dir }}/.horcrux/config.yaml'
+  register: signer_config
+  no_log: true
 
-- name: Add nodes to config.yaml
-  lineinfile:
-    path: '{{ user_dir }}/.horcrux/config.yaml'
-    regexp: '^\- privValAddr: {{ item }}$'
-    line: '- privValAddr: {{ item }}'
-    insertafter: "chainNodes:"
-  loop: '{{ nodes }}'
+- name: Add sentries without removing other chains or changing peer configuration
+  copy:
+    dest: '{{ user_dir }}/.horcrux/config.yaml'
+    content: "{{ current_config | combine({'chainNodes': combined}) | to_nice_yaml }}"
+    backup: true
+    mode: '0600'
+  vars:
+    current_config: "{{ signer_config.content | b64decode | from_yaml }}"
+    additions: "{{ nodes | map('community.general.dict_kv', 'privValAddr') | list }}"
+    combined: "{{ (current_config.chainNodes | default([], true) + additions) | unique(attribute='privValAddr') }}"
+  register: config_update
+  diff: false
+  no_log: true
 
-- name: Restart horcrux
-  when: restart_horcrux | default(true) | bool
+- name: Restart a changed keyed signer
+  when: has_signer_keys and restart_horcrux | default(true) | bool and config_update.changed
   block:
-    - name: restart horcrux service
+    - name: Restart Horcrux
       become: true
+      become_user: root
       systemd:
-        name: 'horcrux'
+        name: horcrux
         state: restarted
-        daemon_reload: yes
-        enabled: yes
+        daemon_reload: true
+        enabled: true
 
-    - name: Wait for the cosigner port
-      wait_for:
-        host: '{{ ansible_host }}'
-        port: '{{ horcrux_cosigner_port }}'
-        timeout: 60
-
-    - name: Let the signer rejoin the cluster
-      pause:
-        seconds: '{{ horcrux_settle_seconds | default(15) }}'
-
-    - name: Check that horcrux stayed up
-      command: systemctl is-active horcrux
-      changed_when: false
+    - name: Verify reconnection before touching another host
+      include_role:
+        name: horcrux_guard

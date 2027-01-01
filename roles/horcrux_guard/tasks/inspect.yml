@@ -1,0 +1,49 @@
+---
+- name: Verify service ownership before making changes
+  include_role:
+    name: node_account
+    tasks_from: check.yml
+  vars:
+    managed_unit: 'horcrux'
+
+- name: Load signer group defaults and validate shard order
+  include_role:
+    name: horcrux_guard
+    tasks_from: topology.yml
+    public: true
+
+- name: Look for an existing config and keys
+  stat:
+    get_checksum: false
+    get_mime: false
+    path: '{{ user_dir }}/.horcrux/{{ item }}'
+  loop:
+    - config.yaml
+    - ecies_keys.json
+    - rsa_keys.json
+  loop_control:
+    label: '{{ item }}'
+  register: horcrux_files
+
+- name: Determine if this signer already has keys
+  set_fact:
+    has_signer_keys: '{{ horcrux_files.results[1].stat.exists or horcrux_files.results[2].stat.exists }}'
+
+- name: Check the unit before allowing initial cluster bootstrap
+  command: systemctl is-active horcrux
+  register: existing_signer
+  changed_when: false
+  failed_when: existing_signer.rc not in [0, 3, 4]
+
+- name: Never bootstrap over a running signer
+  assert:
+    that:
+      - existing_signer.stdout != 'active' or has_signer_keys
+      - not (horcrux_bootstrap | default(false) | bool) or has_signer_keys
+      - not (horcrux_bootstrap | default(false) | bool) or existing_signer.stdout in ['inactive', 'unknown']
+    fail_msg: 'Bootstrap starts only previously inactive nodes. For a rolling change omit horcrux_bootstrap.'
+
+- name: Require the entire cluster to be ready before touching a live signer
+  include_role:
+    name: horcrux_guard
+  when: has_signer_keys and not (horcrux_bootstrap | default(false) | bool)

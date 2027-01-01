@@ -1,0 +1,26 @@
+---
+- name: Require an explicit HTTPS archive and validate any supplied digest
+  assert:
+    that:
+      - snapshot_url | default('') is match('^https://[^/\s]+/\S+$')
+      - snapshot_checksum is not defined or snapshot_checksum is match('^sha256:[0-9a-f]{64}$')
+    fail_msg: 'Supply a trusted HTTPS snapshot for this chain and a valid SHA-256 if available.'
+    quiet: true
+
+- name: Allocate a private download outside the node directory
+  tempfile:
+    state: file
+    path: '{{ user_dir }}'
+    prefix: '.snapshot-'
+    suffix: .tar.lz4
+  register: downloaded_snapshot
+
+- name: Download the snapshot
+  get_url:
+    url: '{{ snapshot_url }}'
+    dest: '{{ downloaded_snapshot.path }}'
+    tmp_dest: '{{ user_dir }}'
+    mode: '0600'
+    force: true
+    checksum: '{{ snapshot_checksum | default(omit) }}'
+  no_log: true

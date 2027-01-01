@@ -1,0 +1,3 @@
+---
+wallet_user: '{{ ansible_user }}'
+wallet_home: '/home/{{ wallet_user }}'

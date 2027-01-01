@@ -3,8 +3,11 @@ Description=cosmovisor service for {{ service_prefix }}
 After=network-online.target
 
 [Service]
-User={{ ansible_user }}
-ExecStart={{ user_dir }}/go/bin/cosmovisor run start --home={{ user_dir }}/{{ folder }} {{ custom_start_params }}
+User={{ node_user }}
+NoNewPrivileges=true
+ProtectSystem=full
+PrivateTmp=true
+ExecStart={{ user_dir }}/go/bin/cosmovisor run start --home={{ user_dir }}/{{ folder }} {{ custom_start_params | default('') }}
 Restart=always
 RestartSec=3
 LimitNOFILE=8192

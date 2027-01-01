@@ -1,0 +1,15 @@
+---
+- name: Install the validation dependency before stopping anything
+  become: true
+  become_user: root
+  apt:
+    name: lz4
+    state: present
+
+- name: Validate the complete LZ4 tar and required wasm before resetting a node
+  script:
+    cmd: >-
+      archives.py {{ downloaded_snapshot.path | quote }}
+      {{ (user_dir ~ '/' ~ folder) | quote }} {{ wasm | default('') | quote }}
+    executable: /usr/bin/python3
+  changed_when: false

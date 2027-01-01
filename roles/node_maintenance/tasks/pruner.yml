@@ -1,0 +1,21 @@
+---
+- name: Check cosmprund before scheduling a job that requires it
+  stat:
+    path: '{{ user_dir }}/go/bin/cosmprund'
+    get_checksum: false
+    get_mime: false
+  register: installed_pruner
+
+- name: Require an executable pruner
+  assert:
+    that:
+      - installed_pruner.stat.isreg | default(false)
+      - installed_pruner.stat.executable | default(false)
+    fail_msg: 'Install a compatible cosmprund in the runtime user go/bin first.'
+
+- name: Require block height support for a snapshot job
+  script:
+    cmd: archives.py check-pruner {{ (user_dir ~ '/go/bin/cosmprund') | quote }}
+    executable: /usr/bin/python3
+  changed_when: false
+  when: require_snapshot_height | default(false) | bool

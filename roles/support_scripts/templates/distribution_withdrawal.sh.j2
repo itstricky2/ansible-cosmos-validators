@@ -1,17 +1,9 @@
 #!/bin/bash
-{% if gas_params is defined %}
-{% set tx_flags = gas_params %}
-{% else %}
-{% set tx_flags = '' %}
-{% endif %}
-
-# Constants
-KEY="{{ wallet_key }}"
-PASSPHRASE="{{ wallet_secret }}"
-
-# Get validator
-VALIDATOR_STATUS=$(echo ${PASSPHRASE} | {{ daemon }} keys show ${KEY} --bech val --output json)
-VALIDATOR=$(echo ${VALIDATOR_STATUS} | jq -r ".address")
-
-# Withdraw rewards
-echo ${PASSPHRASE} | {{ daemon }} tx distribution withdraw-rewards ${VALIDATOR} --commission --yes --from ${KEY} {{ tx_flags }}
+set -euo pipefail
+# Let the CLI's keyring prompt directly on the operator's terminal.
+[[ -t 0 ]] || { echo "An interactive terminal is required" >&2; exit 1; }
+cli={{ wallet_cli | quote }}
+key={{ wallet_key | quote }}
+read -r -a flags <<< {{ gas_params | default('') | quote }}
+validator=$("$cli" keys show "$key" --bech val --address)
+exec "$cli" tx distribution withdraw-rewards "$validator" --commission --from "$key" "${flags[@]}"

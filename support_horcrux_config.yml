@@ -1,8 +1,14 @@
 - name: Update Horcrux Config
   hosts: '{{ target }}'
   gather_facts: false
+  become: true
+  become_user: "{{ node_user }}"
   # One signer at a time, and stop at the first failure, so the others keep signing.
   serial: 1
   any_errors_fatal: true
+  pre_tasks:
+    - name: Reserve bootstrap mode for initial installation
+      assert:
+        that: not (horcrux_bootstrap | default(false) | bool)
   roles:
     - support_horcrux_config

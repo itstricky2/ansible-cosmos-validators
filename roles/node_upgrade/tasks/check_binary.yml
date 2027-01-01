@@ -1,0 +1,20 @@
+---
+- name: Recheck a measured binary at the point of use
+  include_role:
+    name: node_install
+    tasks_from: verify_existing.yml
+  when: binary_checksum_measured | default(false) | bool
+
+- name: Read candidate binary version
+  command:
+    argv: ['{{ candidate_path }}', version]
+  register: candidate_result
+  changed_when: false
+
+- name: Require the exact daemon release
+  assert:
+    that:
+      - candidate_result.stdout | release_matches(daemon_version_expected | default(node_version))
+    fail_msg: >-
+      {{ candidate_path }} did not report the exact expected version
+      {{ daemon_version_expected | default(node_version) }}. Check the release and daemon_version_expected.

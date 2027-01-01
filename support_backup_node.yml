@@ -3,10 +3,29 @@
 - name: Install snapshot, state sync, resync and genesis scripts
   hosts: '{{ target }}'
   gather_facts: false
+  become: true
+  become_user: "{{ node_user }}"
   vars_files:
     - '{{ var_file }}'
+  pre_tasks:
+    - name: Check optional genesis publication before enabling either schedule
+      assert:
+        that:
+          - genesis_endpoint | default('') is match('^https://[^/]+')
+          - snapshot_profile | default('') | length > 0
+        fail_msg: 'Use a separate HTTPS genesis_endpoint and a named snapshot_profile.'
+      when: snapshot_profile is defined
+
+    - name: Check snapshot prerequisites before enabling either schedule
+      include_role:
+        name: support_snapshot
+        tasks_from: preflight.yml
   roles:
-    - support_snapshot
-    - support_state_sync
+    - role: support_genesis
+      when: snapshot_profile is defined
     - support_resync
-    - support_genesis
+  tasks:
+    - name: Use the maintenance installation shared with resync
+      include_role:
+        name: support_snapshot
+        tasks_from: install.yml

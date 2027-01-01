@@ -2,6 +2,8 @@
 - name: Install seed
   hosts: '{{ target }}'
   gather_facts: false
+  become: true
+  become_user: "{{ node_user }}"
   vars_files:
     - '{{ var_file }}'
   roles:
