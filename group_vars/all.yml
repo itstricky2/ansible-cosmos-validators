@@ -12,8 +12,7 @@ cosmovisor_version: 'v1.7.1'
 cosmovisor_service_name: 'cosmovisor-{{ service_prefix }}'
 
 # config
-# SSH administration and daemon execution use distinct identities.
-node_user: cosmos
+# Set node_user in inventory. Values here would override inventory-wide choices.
 service_prefix: "{{ chain }}"
 maintenance_dir: "{{ user_dir }}/.cosmos-ops/{{ service_prefix }}"
 node_exporter: true
@@ -26,7 +25,6 @@ indexer: "null"
 app_parameters: null
 config_parameters: null
 custom_init_params: ""
-custom_start_params: ""
 
 # horcrux
 horcrux_repo: 'https://github.com/strangelove-ventures/horcrux.git'

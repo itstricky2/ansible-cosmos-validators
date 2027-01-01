@@ -28,7 +28,7 @@
       - --home
       - '{{ hostvars[signer].user_dir }}/.horcrux'
   become: true
-  become_user: "{{ hostvars[signer].node_user | default('cosmos') }}"
+  become_user: "{{ hostvars[signer].node_user }}"
   delegate_to: '{{ signer }}'
   loop: '{{ horcrux_cosigners }}'
   loop_control:

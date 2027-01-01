@@ -530,6 +530,16 @@ esac
 
 
 def migration():
+    # Match the sample's all.vars placement. Playbook group_vars/all has
+    # higher precedence and must not silently replace the selected identity.
+    selected = dict(node_user="nodefixture", custom_start_params="--with-comet=false")
+    probe = FIX / "migration.yml"
+    put(probe, yaml.safe_dump({"all": {"vars": selected, "hosts": {"probe": {}}}}))
+    effective = json.loads(subprocess.check_output(
+        ["ansible-inventory", "-i", str(probe), "--playbook-dir", str(ROOT), "--host", "probe"],
+        text=True, timeout=30))
+    assert all(effective.get(key) == value for key, value in selected.items())
+    print("PASS inventory-wide service account and startup flags are preserved")
     account = "node_user=runtimefixture user_dir=/home/runtimefixture"
     put("/etc/sudoers.d/fixtureadmin", "fixtureadmin ALL=(ALL) NOPASSWD: ALL\n", 0o440)
     play("tests/integration/account", account, operator=True)

@@ -27,6 +27,11 @@ fleet dry run, then start with a single canary.
 
 ### What the migration checks cover
 
+* Set `node_user` explicitly in inventory for every managed node and signer. The
+  sample defines it in `all.vars` and overrides it for the signer group. Check the
+  effective account and `custom_start_params` for each host before migration. Keep
+  those choices out of playbook `group_vars/all.yml`, which takes precedence over
+  inventory-wide settings. Avoid printing the full resolved inventory.
 * Set `user_dir` to the account's exact passwd home. Use a real directory owned by
   `node_user` and its matching group, mode `0700`, with a non-login shell. Setup
   refuses to convert existing login accounts or take over an unrelated home. Check
